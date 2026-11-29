@@ -4,7 +4,7 @@
  * @module numdiff
  */
 
-import { Vector } from './linalg/Vector.js';
+import { Vector, type VectorLike } from './linalg/Vector.js';
 import { Matrix } from './linalg/Matrix.js';
 import { BandedMatrix } from './linalg/BandedMatrix.js';
 import { typeName } from './linalg/checks.js';
@@ -705,4 +705,749 @@ export function derivativeCentered(
   const fx = (fp + fm) / 2.0;
 
   return [df, fx];
+}
+
+/**
+ * Fornberg's recurrence for the weights of the derivatives `0..m` at `x0` on the nodes
+ * `nodes[offset .. offset + count - 1]`. The weight of node `j` for the derivative of order `k`
+ * is left in `c[j * (m + 1) + k]`. Internal; not part of the public API.
+ *
+ * @param x0 Evaluation point.
+ * @param nodes Array that holds the nodes (distinct; not checked here).
+ * @param offset Index of the first node in `nodes`.
+ * @param count Number of nodes.
+ * @param m Highest derivative order.
+ * @param c Work and result array of length at least `count * (m + 1)`.
+ */
+function fornberg(
+  x0: number,
+  nodes: ArrayLike<number>,
+  offset: number,
+  count: number,
+  m: number,
+  c: Float64Array
+): void {
+  const s = m + 1;
+  c.fill(0, 0, count * s);
+  c[0] = 1;
+  let c1 = 1;
+  let c4 = nodes[offset] - x0;
+  for (let i = 1; i < count; i++) {
+    const mn = i < m ? i : m;
+    const xi = nodes[offset + i];
+    let c2 = 1;
+    const c5 = c4;
+    c4 = xi - x0;
+    for (let j = 0; j < i; j++) {
+      const c3 = xi - nodes[offset + j];
+      c2 *= c3;
+      if (j === i - 1) {
+        const prev = (i - 1) * s;
+        for (let k = mn; k >= 1; k--) {
+          c[i * s + k] = (c1 * (k * c[prev + k - 1] - c5 * c[prev + k])) / c2;
+        }
+        c[i * s] = (-c1 * c5 * c[prev]) / c2;
+      }
+      const row = j * s;
+      for (let k = mn; k >= 1; k--) {
+        c[row + k] = (c4 * c[row + k] - k * c[row + k - 1]) / c3;
+      }
+      c[row] = (c4 * c[row]) / c3;
+    }
+    c1 = c2;
+  }
+}
+
+/**
+ * Computes finite-difference weights for the derivative of a given order at an arbitrary point,
+ * on arbitrary distinct nodes, with Fornberg's algorithm.
+ *
+ * The returned weights `w` satisfy `f^(order)(x0) ≈ Σ w[j] f(nodes[j])`, and the approximation is
+ * exact for every polynomial of degree at most `nodes.size - 1`. The nodes need not be sorted or
+ * equispaced, and `x0` need not be a node (with `order = 0` the weights are those of Lagrange
+ * interpolation at `x0`). The weights depend only on the differences between the nodes and `x0`,
+ * and the cost is `O(nodes.size² * (order + 1))`.
+ *
+ * **Accuracy.** Fornberg's recurrence only uses differences of nodes (no Vandermonde system is
+ * solved) and is numerically stable. Against exact rational weights, on centered stencils of up
+ * to 41 nodes and one-sided stencils of up to 31 equispaced nodes (derivative orders 1 and 2),
+ * every weight is within `8 * eps` of the largest weight of its stencil (`eps` is the machine
+ * epsilon). Textbook weights that are exactly representable, such as `[1, -2, 1]`, come out
+ * exactly, and so do the other three-node cases of the benchmark. A weight whose exact value is
+ * zero or is mirrored by another one is not forced to be (the center weight of the 9-node centered
+ * first-derivative stencil comes out as `-3e-16`), and the relative error of a small
+ * weight can be larger: up to about `125 * eps` for the outer weights of the 41-node centered
+ * second-derivative stencil. This is the accuracy of the weights themselves. The accuracy of the
+ * derivative of noisy data is limited by the size of the weights instead, about `eps * Σ|w[j]|`
+ * times the size of the data (divided by the grid spacing to the power `order`), and `Σ|w[j]|`
+ * stays small for centered stencils (8.3 for the second derivative on 41 nodes) but grows by
+ * about a factor of two per node for one-sided stencils (`10.7` on 5 nodes, `7.7e2` on 13 and
+ * `7.4e7` on 31 for the first derivative at the end of an equispaced grid). Wide one-sided
+ * stencils therefore amplify the rounding errors of the data, whatever the algorithm; prefer
+ * compact stencils (a low accuracy order) to a wide one.
+ *
+ * **References**
+ *
+ * - B. Fornberg, "Generation of finite difference formulas on arbitrarily spaced grids",
+ *   Mathematics of Computation 51 (1988), 699-706.
+ *
+ * @param x0 Point at which the derivative is approximated. Must be finite.
+ * @param nodes Positions of the nodes where the function is sampled: at least `order + 1`
+ * finite and pairwise distinct numbers, in any order.
+ * @param order Order of the derivative: a non-negative integer.
+ * @returns A new Vector with one weight per node, in the order of `nodes`.
+ * @throws {TypeError} If `x0` or `order` is not a number, or if `nodes` is not a `VectorLike`.
+ * @throws {RangeError} If `x0` is not finite, if `order` is not a non-negative integer, if there
+ * are fewer than `order + 1` nodes, if a node is not finite or two nodes are equal, or if the
+ * weights are not finite because the nodes are too widely spread.
+ *
+ * @example
+ * ```ts
+ * import { weightsFornberg } from 'numerics-js/numdiff';
+ *
+ * // Second derivative on three equispaced nodes: the classical [1, -2, 1].
+ * console.log(weightsFornberg(0, [-1, 0, 1], 2).toString());
+ * // First derivative at x0 = 0.5 on the non-uniform nodes 0, 1 and 3.
+ * const w = weightsFornberg(0.5, [0, 1, 3], 1);
+ * console.log(w.toString());
+ * // Exact for polynomials up to degree 2: the derivative of x^2 at 0.5 is 1.
+ * console.log([0, 1, 3].reduce((sum, xj, j) => sum + w.get(j) * xj ** 2, 0));
+ * ```
+ *
+ * Output:
+ * ```text
+ * Vector(1, -2, 1)
+ * Vector(-1, 1, 0)
+ * 1
+ * ```
+ */
+export function weightsFornberg(x0: number, nodes: VectorLike, order: number): Vector {
+  const who = 'weightsFornberg';
+  if (typeof x0 !== 'number') {
+    throw new TypeError(`${who}: x0 must be a number, got ${typeName(x0)}.`);
+  }
+  if (typeof order !== 'number') {
+    throw new TypeError(`${who}: order must be a number, got ${typeName(order)}.`);
+  }
+  const x = Vector.asVector(nodes);
+  if (!Number.isFinite(x0)) {
+    throw new RangeError(`${who}: x0 must be finite, got ${x0}.`);
+  }
+  if (!Number.isInteger(order) || order < 0) {
+    throw new RangeError(`${who}: order must be a non-negative integer, got ${order}.`);
+  }
+  const n = x.size;
+  if (n < order + 1) {
+    throw new RangeError(
+      `${who}: ${n} nodes are too few for derivative order ${order}, at least ${order + 1} are required.`
+    );
+  }
+  const xd = x.data;
+  for (let i = 0; i < n; i++) {
+    if (!Number.isFinite(xd[i])) {
+      throw new RangeError(`${who}: nodes must be finite, got ${xd[i]} at index ${i}.`);
+    }
+    for (let j = 0; j < i; j++) {
+      if (xd[i] === xd[j]) {
+        throw new RangeError(
+          `${who}: nodes must be distinct, got ${xd[i]} at indices ${j} and ${i}.`
+        );
+      }
+    }
+  }
+  const s = order + 1;
+  const c = new Float64Array(n * s);
+  fornberg(x0, xd, 0, n, order, c);
+  const w = new Vector(n);
+  for (let j = 0; j < n; j++) {
+    const v = c[j * s + order];
+    if (!Number.isFinite(v)) {
+      throw new RangeError(`${who}: the weights are not finite, the nodes are too widely spread.`);
+    }
+    w.data[j] = v;
+  }
+  return w;
+}
+
+/** Options shared by {@link derivativeGrid} and {@link derivativeGridBanded}. */
+export interface GridStencilOptions {
+  /** Order `d` of the derivative: a positive integer. */
+  order: number;
+  /**
+   * Formal order of accuracy `p` of the stencils: an even positive integer, so that the interior
+   * stencils are centered. See {@link derivativeGrid} for the stencil widths.
+   * @default 2
+   */
+  accuracy?: number;
+  /**
+   * Spacing of a uniform grid `x[i] = x[0] + i * h`: a positive finite number. Exactly one of `h`
+   * and `x` must be given.
+   */
+  h?: number;
+  /**
+   * Positions of the grid nodes: finite and strictly increasing, as many as the data values.
+   * Exactly one of `h` and `x` must be given.
+   */
+  x?: VectorLike;
+}
+
+/** Options for {@link derivativeGrid}. */
+export interface DerivativeGridOptions extends GridStencilOptions {
+  /**
+   * Vector of the same size as the data that receives the result, which avoids an allocation. It
+   * must be an actual `Vector` and must not be the data vector itself.
+   */
+  out?: Vector;
+}
+
+/**
+ * Checks the options shared by the grid operators and returns the validated values.
+ *
+ * @param who Name of the calling routine, used as prefix of error messages.
+ * @param n Number of grid points.
+ * @param options Options to validate.
+ * @returns Derivative order, accuracy order, spacing (`NaN` for an explicit grid) and nodes.
+ */
+function resolveGridOptions(
+  who: string,
+  n: number,
+  options: GridStencilOptions
+): { order: number; accuracy: number; h: number; x: Float64Array | undefined } {
+  if (typeof options !== 'object' || options === null) {
+    throw new TypeError(
+      `${who}: options with order and h or x are required, got ${typeName(options)}.`
+    );
+  }
+  const { order, h } = options;
+  const accuracy = options.accuracy ?? 2;
+  if (typeof order !== 'number') {
+    throw new TypeError(`${who}: order must be a number, got ${typeName(order)}.`);
+  }
+  if (typeof accuracy !== 'number') {
+    throw new TypeError(`${who}: accuracy must be a number, got ${typeName(accuracy)}.`);
+  }
+  if (h !== undefined && typeof h !== 'number') {
+    throw new TypeError(`${who}: h must be a number, got ${typeName(h)}.`);
+  }
+  const grid = options.x === undefined ? undefined : Vector.asVector(options.x);
+  if (!Number.isInteger(order) || order < 1) {
+    throw new RangeError(`${who}: order must be a positive integer, got ${order}.`);
+  }
+  if (!Number.isInteger(accuracy) || accuracy < 2 || accuracy % 2 !== 0) {
+    throw new RangeError(`${who}: accuracy must be an even positive integer, got ${accuracy}.`);
+  }
+  if ((h === undefined) === (grid === undefined)) {
+    throw new RangeError(`${who}: exactly one of h and x must be given.`);
+  }
+  if (n < order + accuracy) {
+    throw new RangeError(
+      `${who}: ${n} grid points are too few for order ${order} and accuracy ${accuracy}, at least ${order + accuracy} are required.`
+    );
+  }
+  if (h !== undefined) {
+    if (!(h > 0 && h < Infinity)) {
+      throw new RangeError(`${who}: h must be positive and finite, got ${h}.`);
+    }
+    return { order, accuracy, h, x: undefined };
+  }
+  const x = (grid as Vector).data;
+  if (x.length !== n) {
+    throw new RangeError(`${who}: x has ${x.length} nodes, expected ${n}.`);
+  }
+  for (let i = 0; i < n; i++) {
+    if (!Number.isFinite(x[i])) {
+      throw new RangeError(`${who}: x must be finite, got ${x[i]} at index ${i}.`);
+    }
+    if (i > 0 && !(x[i] > x[i - 1])) {
+      throw new RangeError(
+        `${who}: x must be strictly increasing, got ${x[i - 1]} and ${x[i]} at indices ${i - 1} and ${i}.`
+      );
+    }
+  }
+  return { order, accuracy, h: NaN, x };
+}
+
+/**
+ * Source of the stencil of each row of a grid derivative operator. Both public grid routines read
+ * their weights from here, so that the matrix and the applied operator hold the same numbers.
+ * `locate(i)` leaves the stencil of row `i` in `src[off .. off + count - 1]`, for the nodes
+ * `start .. start + count - 1`. Internal; not part of the public API.
+ */
+class GridStencils {
+  /** Number of nodes of a boundary stencil, `order + accuracy`. */
+  readonly nb: number;
+  /** Number of nodes of an interior stencil. */
+  readonly wi: number;
+  /** Number of rows on each side that use a boundary stencil. */
+  readonly r: number;
+  start = 0;
+  count = 0;
+  off = 0;
+  src: Float64Array;
+  private readonly n: number;
+  private readonly order: number;
+  private readonly x: Float64Array | undefined;
+  private readonly left: Float64Array;
+  private readonly mid: Float64Array;
+  private readonly right: Float64Array;
+  private readonly work: Float64Array;
+  private readonly who: string;
+
+  constructor(
+    who: string,
+    n: number,
+    order: number,
+    accuracy: number,
+    h: number,
+    x: Float64Array | undefined
+  ) {
+    this.who = who;
+    this.n = n;
+    this.order = order;
+    this.x = x;
+    const nb = order + accuracy;
+    const wi = 2 * Math.floor((order + 1) / 2) - 1 + accuracy;
+    const r = (wi - 1) / 2;
+    this.nb = nb;
+    this.wi = wi;
+    this.r = r;
+    this.work = new Float64Array(nb * (order + 1));
+    this.left = new Float64Array(0);
+    this.mid = new Float64Array(0);
+    this.right = new Float64Array(0);
+    if (x === undefined) {
+      // Uniform grid: weights for integer node offsets, scaled by h^order.
+      const scale = h ** order;
+      const nodes = Float64Array.from({ length: nb }, (_, j) => j);
+      const centered = Float64Array.from({ length: wi }, (_, j) => j - r);
+      this.left = new Float64Array(r * nb);
+      this.right = new Float64Array(r * nb);
+      this.mid = new Float64Array(wi);
+      for (let q = 0; q < r; q++) {
+        this.fill(this.left, q * nb, q, nodes, 0, nb, scale);
+        // Row n - r + q has its stencil on the last nb nodes, so its point is nb - r + q.
+        this.fill(this.right, q * nb, nb - r + q, nodes, 0, nb, scale);
+      }
+      this.fill(this.mid, 0, 0, centered, 0, wi, scale);
+      // The exact centered stencil is symmetric (even order) or antisymmetric (odd order, with a
+      // zero center weight); the recurrence only gives that up to rounding, so enforce it.
+      const sign = order % 2 === 0 ? 1 : -1;
+      if (sign < 0) this.mid[r] = 0;
+      for (let k = 1; k <= r; k++) this.mid[r + k] = sign * this.mid[r - k];
+    }
+    this.src = this.mid;
+  }
+
+  /** Weights of the derivative at `x0` on `nodes[offset .. offset + count - 1]`, into `dst`. */
+  private fill(
+    dst: Float64Array,
+    at: number,
+    x0: number,
+    nodes: Float64Array,
+    offset: number,
+    count: number,
+    scale: number
+  ): void {
+    const m = this.order;
+    const s = m + 1;
+    fornberg(x0, nodes, offset, count, m, this.work);
+    for (let j = 0; j < count; j++) {
+      const v = this.work[j * s + m] / scale;
+      if (!Number.isFinite(v)) {
+        throw new RangeError(
+          `${this.who}: the stencil weights are not finite, the grid spacing is too small or too large for derivative order ${m}.`
+        );
+      }
+      dst[at + j] = v;
+    }
+  }
+
+  /** Sets `start` and `count` of row `i`: rows within `r` of an end use `nb` nodes at that end, the others `wi`. */
+  range(i: number): void {
+    const { n, r, nb, wi } = this;
+    if (i < r) {
+      this.start = 0;
+      this.count = nb;
+    } else if (i >= n - r) {
+      this.start = n - nb;
+      this.count = nb;
+    } else {
+      this.start = i - r;
+      this.count = wi;
+    }
+  }
+
+  /** Selects row `i`: sets its range and leaves its weights at `src[off ...]`. */
+  locate(i: number): void {
+    this.range(i);
+    const { n, r, nb } = this;
+    if (this.x === undefined) {
+      if (i < r) {
+        this.src = this.left;
+        this.off = i * nb;
+      } else if (i >= n - r) {
+        this.src = this.right;
+        this.off = (i - (n - r)) * nb;
+      } else {
+        this.src = this.mid;
+        this.off = 0;
+      }
+    } else {
+      this.src = this.work;
+      this.off = 0;
+      const m = this.order;
+      const s = m + 1;
+      fornberg(this.x[i], this.x, this.start, this.count, m, this.work);
+      // Keep only the column of the requested order, at the front of the work array.
+      for (let j = 0; j < this.count; j++) {
+        const v = this.work[j * s + m];
+        if (!Number.isFinite(v)) {
+          throw new RangeError(
+            `${this.who}: the stencil weights are not finite, the grid spacing is too small or too large for derivative order ${m}.`
+          );
+        }
+        this.work[j] = v;
+      }
+    }
+  }
+}
+
+/**
+ * Approximates a derivative of function values sampled on a 1D grid with finite differences, and
+ * returns it at every grid point, as a Vector.
+ *
+ * The grid is uniform (`options.h`) or given by its nodes (`options.x`, which need not be
+ * equispaced). The derivative of order `d = options.order` has formal accuracy
+ * `p = options.accuracy` (an even number, default `2`):
+ *
+ * - **Interior rows** use a centered stencil of `2⌊(d + 1)/2⌋ - 1 + p` nodes, that is `d + p - 1`
+ *   nodes for an even `d` and `d + p` for an odd one (3 nodes for `d = 1` or `d = 2` and `p = 2`,
+ *   5 nodes for `d = 2` and `p = 4`). On a uniform grid the error is `O(h^p)` by symmetry.
+ *   On a non-uniform grid, an even `d` has the formal accuracy `p - 1` of the stencil, which
+ *   still gives `O(h^p)` for a smoothly stretched grid, but only `O(h^(p-1))` at a sudden change
+ *   of the spacing (the usual three-point second derivative is an example).
+ * - **Rows near the ends** (the first and last `(w - 1)/2` rows, where `w` is the interior
+ *   width) use a one-sided stencil on the `d + p` nodes at that end of the grid, evaluated at the
+ *   row's own node, so that they have the formal accuracy `p` as well. These stencils are
+ *   one node wider than the interior ones for an even `d`, and the extreme ones (rows `0` and
+ *   `n - 1`) reach `d + p - 1` nodes away.
+ *
+ * All stencils are exact for polynomials of degree at most `d + p - 1` on a uniform grid, and of
+ * degree at most `w - 1` in the interior of a non-uniform one. The weights are those of
+ * {@link weightsFornberg}; on a uniform grid they are computed once for integer offsets and
+ * divided by `h^d`, and the interior stencil is made exactly symmetric (even `d`) or
+ * antisymmetric with a zero center weight (odd `d`), which the recurrence alone gives only up to
+ * rounding. At least `d + p` grid points are required.
+ *
+ * The result equals `D u` for the matrix `D` of {@link derivativeGridBanded} to the last bit, as
+ * long as `u` is finite: the matrix product accumulates the same terms in the same order. (If
+ * `u` has a `NaN`, the product also spreads it to the rows whose band, but not whose stencil,
+ * contains that entry.)
+ *
+ * **Boundary conditions** are not part of the operator: it differentiates the data it is given,
+ * with the one-sided stencils above at the ends. Dirichlet, Neumann or periodic conditions are the
+ * caller's job; see the examples of {@link derivativeGridBanded}. Periodic conditions couple the
+ * first and last points, which adds entries in the corners of the matrix and makes it not banded.
+ *
+ * On a non-uniform grid the stencils are recomputed at every call, `O(n * (d + p)² * d)`. To
+ * apply the same operator many times (a right-hand side in a method of lines, say), build the
+ * matrix once with {@link derivativeGridBanded} and use `BandedMatrix.mulVec`, which gives the
+ * same numbers.
+ *
+ * @param u Function values at the grid nodes. `NaN` entries propagate to the rows whose stencil
+ * contains them; an infinite entry is rejected.
+ * @param options Derivative order, accuracy and grid; see {@link DerivativeGridOptions}.
+ * @returns The derivative at the grid nodes: `options.out` if given, otherwise a new Vector.
+ * @throws {TypeError} If `options` is not an object, if `order`, `accuracy` or `h` is not a
+ * number, if `u` or `x` is not a `VectorLike`, or if `out` is given but is not a `Vector`.
+ * @throws {RangeError} If `order` is not a positive integer, if `accuracy` is not an even
+ * positive integer, if not exactly one of `h` and `x` is given, if `h` is not positive and
+ * finite, if `x` is not finite, strictly increasing and of the size of `u`, if `u` has fewer than
+ * `order + accuracy` entries or an infinite entry, if `out` has another size than `u` or is `u`,
+ * or if the weights are not finite because the spacing is extremely small or large.
+ *
+ * @example
+ * ```ts
+ * import { Vector } from 'numerics-js/linalg';
+ * import { derivativeGrid } from 'numerics-js/numdiff';
+ *
+ * // First and second derivative of sin on 21 uniform points of [0, pi], with accuracy order 4.
+ * const n = 21;
+ * const h = Math.PI / (n - 1);
+ * const u = Vector.from(Array.from({ length: n }, (_, i) => Math.sin(i * h)));
+ * const du = derivativeGrid(u, { order: 1, accuracy: 4, h });
+ * const d2u = derivativeGrid(u, { order: 2, accuracy: 4, h });
+ * let e1 = 0;
+ * let e2 = 0;
+ * for (let i = 0; i < n; i++) {
+ *     e1 = Math.max(e1, Math.abs(du.get(i) - Math.cos(i * h)));
+ *     e2 = Math.max(e2, Math.abs(d2u.get(i) + Math.sin(i * h)));
+ * }
+ * console.log(`max error of u':  ${e1.toExponential(2)}`);
+ * console.log(`max error of u'': ${e2.toExponential(2)}`);
+ * ```
+ *
+ * Output:
+ * ```text
+ * max error of u':  1.17e-4
+ * max error of u'': 1.48e-4
+ * ```
+ */
+export function derivativeGrid(u: VectorLike, options: DerivativeGridOptions): Vector {
+  const who = 'derivativeGrid';
+  const data = Vector.asVector(u);
+  const n = data.size;
+  const { order, accuracy, h, x } = resolveGridOptions(who, n, options);
+  const { out } = options;
+  if (out !== undefined) {
+    if (!(out instanceof Vector)) {
+      throw new TypeError(`${who}: out must be a Vector, got ${typeName(out)}.`);
+    }
+    if (out.size !== n) {
+      throw new RangeError(`${who}: out has size ${out.size}, expected ${n}.`);
+    }
+    if (out === data) {
+      throw new RangeError(`${who}: out must not be u.`);
+    }
+  }
+  const ud = data.data;
+  for (let i = 0; i < n; i++) {
+    const v = ud[i];
+    // `v - v` is 0 for every finite v and NaN for NaN and ±Infinity.
+    if (v - v !== 0 && v === v) {
+      throw new RangeError(`${who}: u contains an infinite entry at index ${i}, got ${v}.`);
+    }
+  }
+  const result = out ?? new Vector(n);
+  const rd = result.data;
+  const stencils = new GridStencils(who, n, order, accuracy, h, x);
+  for (let i = 0; i < n; i++) {
+    stencils.locate(i);
+    const { src, off, start, count } = stencils;
+    let sum = 0;
+    for (let k = 0; k < count; k++) sum += src[off + k] * ud[start + k];
+    rd[i] = sum;
+  }
+  return result;
+}
+
+/**
+ * Builds the matrix `D` of the grid derivative operator of {@link derivativeGrid}, so that
+ * `d = D u`, as a {@link BandedMatrix}.
+ *
+ * The stencils are those of {@link derivativeGrid}: `D.mulVec(u)` equals
+ * `derivativeGrid(u, options)` to the last bit for finite `u` (see there for the width of the
+ * stencils, the accuracy and the grid, and for the treatment of `NaN`). The grid has `n` points,
+ * given by `options.x` (which must then have `n` nodes) or by `n` and the spacing `options.h`.
+ *
+ * **Bandwidth.** The matrix has `kl = ku = d + p - 1` (clamped to `n - 1`), where `d` is the
+ * derivative order and `p` the accuracy, and this is the smallest band that holds all its nonzero
+ * entries: the first and last rows are one-sided stencils on `d + p` nodes, which reach `d + p - 1`
+ * columns away from the diagonal, further than the interior stencils (`(d + p - 2) / 2` or
+ * `(d + p - 1) / 2` columns). The interior rows alone would fit in a narrower band, so the two
+ * ends determine it: `kl = ku = 3` for the second derivative with `p = 2`, for example, although
+ * its interior is tridiagonal. A caller that replaces the end rows by boundary conditions can
+ * work with a narrower band, but only as far as the rows it keeps allow: with `r = (w - 1)/2` the
+ * number of one-sided rows per end, dropping the first and last row leaves the band `r` if
+ * `r = 1` (the 3-point second derivative: `kl = ku = 1`) and `d + p - 2` if `r >= 2`
+ * (`p = 4`: `kl = ku = 4` for the second derivative, against 5 for the whole matrix), because
+ * row 1 is still a wide one-sided row. To get the interior band throughout, drop all `r` rows at
+ * each end. The matrix is not symmetric in general, not even for the second derivative on a
+ * uniform grid, because of the end rows.
+ *
+ * The result can be passed to the banded Jacobian path of `ode.trBdf2Adaptive`: use
+ * `kl: D.kl` and `ku: D.ku`. For a dense matrix, use `D.toMatrix()`.
+ *
+ * **Periodic boundaries** are not supported: they add entries in the corners of the matrix, which
+ * is then not banded. **2D grids** are not covered either; a Laplacian on an `nx` by `ny` grid
+ * is assembled from the 1D matrices in the last example.
+ *
+ * @param n Number of grid points: an integer of at least `order + accuracy`.
+ * @param options Derivative order, accuracy and grid; see {@link GridStencilOptions}.
+ * @returns A new `n x n` `BandedMatrix`.
+ * @throws {TypeError} If `n`, `order`, `accuracy` or `h` is not a number, if `options` is not an
+ * object, or if `x` is not a `VectorLike`.
+ * @throws {RangeError} If `n` is not an integer of at least `order + accuracy`, if `order` is not
+ * a positive integer, if `accuracy` is not an even positive integer, if not exactly one of `h`
+ * and `x` is given, if `h` is not positive and finite, if `x` is not finite, strictly increasing
+ * and of length `n`, or if the weights are not finite because the spacing is extremely small or
+ * large.
+ *
+ * @example
+ * ```ts
+ * import { derivativeGridBanded } from 'numerics-js/numdiff';
+ *
+ * // Second-derivative matrix on 6 uniform points (h = 1) with accuracy 2.
+ * const D = derivativeGridBanded(6, { order: 2, h: 1 });
+ * console.log(`kl = ${D.kl}, ku = ${D.ku}`);
+ * for (const row of D.toMatrix().toArray()) console.log(row.join(' '));
+ * ```
+ *
+ * Output:
+ * ```text
+ * kl = 3, ku = 3
+ * 2 -5 4 -1 0 0
+ * 1 -2 1 0 0 0
+ * 0 1 -2 1 0 0
+ * 0 0 1 -2 1 0
+ * 0 0 0 1 -2 1
+ * 0 0 -1 4 -5 2
+ * ```
+ *
+ * @example
+ * ```ts
+ * import { Vector } from 'numerics-js/linalg';
+ * import { derivativeGridBanded } from 'numerics-js/numdiff';
+ * import {
+ *     trBdf2Adaptive,
+ *     type BandedJacobianFunction,
+ *     type DerivativeFunction,
+ * } from 'numerics-js/ode';
+ *
+ * // Method of lines for the heat equation u_t = nu u_xx on (0, 1), u(0) = u(1) = 0,
+ * // u(x, 0) = sin(pi x), on n = 101 points. The unknowns are the n - 2 interior values.
+ * const n = 101;
+ * const m = n - 2;
+ * const nu = 0.01;
+ * const h = 1 / (n - 1);
+ * const D = derivativeGridBanded(n, { order: 2, h });
+ * console.log(`operator band: kl = ${D.kl}, ku = ${D.ku}`);
+ *
+ * // Dirichlet conditions: the end rows of D (the only ones wider than the interior stencil)
+ * // are not used, and the interior rows are tridiagonal, so the Jacobian band is kl = ku = 1.
+ * const full = new Vector(n); // values on the whole grid, the end values stay 0
+ * const du = new Vector(n);
+ * const f: DerivativeFunction = (_t, y, out) => {
+ *     full.data.set(y.data, 1);
+ *     D.mulVec(full, du);
+ *     for (let i = 0; i < m; i++) out.data[i] = nu * du.data[i + 1];
+ *     return out;
+ * };
+ * const jac: BandedJacobianFunction = (_t, _y, J) => {
+ *     for (let i = 0; i < m; i++) {
+ *         for (let j = Math.max(0, i - 1); j <= Math.min(m - 1, i + 1); j++) {
+ *             J.set(i, j, nu * D.get(i + 1, j + 1));
+ *         }
+ *     }
+ *     return J;
+ * };
+ * const y0 = Array.from({ length: m }, (_, i) => Math.sin(Math.PI * (i + 1) * h));
+ * const result = trBdf2Adaptive(f, 0, 1, y0, { atol: 1e-8, rtol: 1e-6, kl: 1, ku: 1, jac });
+ *
+ * const decay = Math.exp(-nu * Math.PI ** 2);
+ * let maxError = 0;
+ * y0.forEach((y, i) => {
+ *     maxError = Math.max(maxError, Math.abs(result.y.get(result.y.rows - 1, i) - decay * y));
+ * });
+ * console.log({ success: result.success, steps: result.t.size - 1, maxError });
+ * ```
+ *
+ * Output:
+ * ```text
+ * operator band: kl = 3, ku = 3
+ * { success: true, steps: 6, maxError: 0.000005198328542510566 }
+ * ```
+ *
+ * @example
+ * ```ts
+ * import { BandedMatrix } from 'numerics-js/linalg';
+ * import { derivativeGridBanded } from 'numerics-js/numdiff';
+ *
+ * // Five-point Laplacian on the interior of a (mx + 2) x (my + 2) grid of the unit square, with
+ * // zero Dirichlet values on the boundary. The unknowns are numbered row by row,
+ * // k = i + mx * j for the node (i + 1, j + 1), so the neighbours in y are mx places away.
+ * const mx = 20;
+ * const my = 15;
+ * const hx = 1 / (mx + 1);
+ * const hy = 1 / (my + 1);
+ * const Dx = derivativeGridBanded(mx + 2, { order: 2, h: hx });
+ * const Dy = derivativeGridBanded(my + 2, { order: 2, h: hy });
+ * // The interior rows of the 3-point operators are tridiagonal; the wider end rows are replaced
+ * // by the boundary condition, so they are never read. The band is mx.
+ * const L = new BandedMatrix(mx * my, mx, mx);
+ * for (let j = 0; j < my; j++) {
+ *     for (let i = 0; i < mx; i++) {
+ *         const k = i + mx * j;
+ *         for (let di = -1; di <= 1; di++) {
+ *             if (i + di >= 0 && i + di < mx) {
+ *                 L.set(k, k + di, L.get(k, k + di) + Dx.get(i + 1, i + 1 + di));
+ *             }
+ *         }
+ *         for (let dj = -1; dj <= 1; dj++) {
+ *             if (j + dj >= 0 && j + dj < my) {
+ *                 L.set(k, k + dj * mx, L.get(k, k + dj * mx) + Dy.get(j + 1, j + 1 + dj));
+ *             }
+ *         }
+ *     }
+ * }
+ * // The discrete sine mode u = sin(pi x) sin(2 pi y) is an exact eigenvector of L, with the
+ * // eigenvalue -(2 - 2 cos(pi hx)) / hx^2 - (2 - 2 cos(2 pi hy)) / hy^2.
+ * const lambda =
+ *     -(2 - 2 * Math.cos(Math.PI * hx)) / hx ** 2 - (2 - 2 * Math.cos(2 * Math.PI * hy)) / hy ** 2;
+ * const u = new Float64Array(mx * my);
+ * for (let j = 0; j < my; j++) {
+ *     for (let i = 0; i < mx; i++) {
+ *         u[i + mx * j] = Math.sin(Math.PI * (i + 1) * hx) * Math.sin(2 * Math.PI * (j + 1) * hy);
+ *     }
+ * }
+ * const Lu = L.mulVec(u);
+ * let maxError = 0;
+ * u.forEach((v, k) => {
+ *     maxError = Math.max(maxError, Math.abs(Lu.get(k) - lambda * v));
+ * });
+ * // The continuous eigenvalue is -5 pi^2 = -49.35; the difference is the O(h^2) truncation error.
+ * console.log(`unknowns: ${mx * my}, kl = ${L.kl}, ku = ${L.ku}`);
+ * console.log(`eigenvalue: ${lambda.toFixed(2)} (exact -5 pi^2 = ${(-5 * Math.PI ** 2).toFixed(2)})`);
+ * console.log(`max |L u - lambda u|: ${maxError.toExponential(1)}`);
+ * ```
+ *
+ * Output:
+ * ```text
+ * unknowns: 300, kl = 20, ku = 20
+ * eigenvalue: -48.82 (exact -5 pi^2 = -49.35)
+ * max |L u - lambda u|: 4.1e-13
+ * ```
+ */
+export function derivativeGridBanded(n: number, options: GridStencilOptions): BandedMatrix {
+  const who = 'derivativeGridBanded';
+  if (typeof n !== 'number') {
+    throw new TypeError(`${who}: n must be a number, got ${typeName(n)}.`);
+  }
+  if (!Number.isInteger(n) || n < 1) {
+    throw new RangeError(`${who}: n must be a positive integer, got ${n}.`);
+  }
+  const { order, accuracy, h, x } = resolveGridOptions(who, n, options);
+  const stencils = new GridStencils(who, n, order, accuracy, h, x);
+  const nb = stencils.nb;
+  // First pass: the stencils and the smallest band that holds their nonzero entries.
+  const rows = new Float64Array(n * nb);
+  let kl = 0;
+  let ku = 0;
+  for (let i = 0; i < n; i++) {
+    stencils.locate(i);
+    const { src, off, start, count } = stencils;
+    for (let k = 0; k < count; k++) {
+      const v = src[off + k];
+      rows[i * nb + k] = v;
+      if (v !== 0) {
+        const j = start + k;
+        if (i - j > kl) kl = i - j;
+        if (j - i > ku) ku = j - i;
+      }
+    }
+  }
+  const D = new BandedMatrix(n, kl, ku);
+  const band = D.data;
+  const ldab = D.ldab;
+  for (let i = 0; i < n; i++) {
+    stencils.range(i);
+    const { start, count } = stencils;
+    for (let k = 0; k < count; k++) {
+      const j = start + k;
+      const v = rows[i * nb + k];
+      // Entries outside the band are exactly zero by construction of the band.
+      if (v !== 0) band[D.ku + i - j + j * ldab] = v;
+    }
+  }
+  return D;
 }

@@ -46,6 +46,11 @@ describe('public API', () => {
     expect(typeof numdiff.derivativeCentered).toBe('function');
     expect(typeof numdiff.jacobianForward).toBe('function');
     expect(typeof numdiff.jacobianForwardBanded).toBe('function');
+    expect(typeof numdiff.weightsFornberg).toBe('function');
+    expect(typeof numdiff.derivativeGrid).toBe('function');
+    expect(typeof numdiff.derivativeGridBanded).toBe('function');
+    expectTypeOf<numdiff.GridStencilOptions>().toHaveProperty('order');
+    expectTypeOf<numdiff.DerivativeGridOptions>().toHaveProperty('out');
     expect(typeof numdiff.gradientForward).toBe('function');
     expect(typeof numdiff.hessianForward).toBe('function');
     expect(typeof numdiff.scaleVector).toBe('function');
