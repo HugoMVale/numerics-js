@@ -347,23 +347,20 @@ ode.rungeKuttaFixed('rk4', rhs, 0, h, [x, y], h);</code></pre>
           <p>
             The Brusselator is a four-step autocatalytic reaction whose concentrations <i>u</i> and
             <i>v</i> can settle, tick like a clock, or, once they diffuse, organise themselves in
-            space. Here it lives on a ring of 72 cells: every cell is an ODE and every cell talks to
-            its neighbours, which makes 144 coupled equations, stiff because of the diffusion. The
-            picture is a space–time diagram, with the ring running left to right and time flowing
-            upward. Drag across it to disturb the chemistry.
+            space. Here it lives in a 24 × 24 dish of cells: every cell is an ODE talking to its
+            four neighbours, 1 152 coupled equations, stiff because of the diffusion. Their Jacobian
+            is banded, which the solver exploits. The dish shows <i>u</i>; drag across it to disturb
+            the chemistry.
           </p>
           <pre class="call"><code>import { ode } from 'numerics-js';
-
-// 72 cells × (u, v) = 144 coupled, stiff ODEs
-const res = ode.trBdf2Adaptive(rhs, 0, dt, state, {
-  jac,          // analytic Jacobian: reaction + diffusion
+// 24 × 24 cells × (u, v) = 1 152 stiff ODEs
+ode.trBdf2Adaptive(rhs, 0, dt, state, {
+  jac, kl: 48, ku: 48, // analytic banded Jacobian
   rtol: 1e-4,
 });
-// limit cycle of one cell: events give the period,
-// dense output samples it at any phase
+// period from events, any phase from dense output
 ode.rungeKuttaAdaptive('rk45', cell, 0, 60, y0, {
-  events: [{ fn: (t, y) =&gt; y.data[0] - A }],
-  denseOutput: true,
+  events: [{ fn: (t, y) =&gt; y.data[0] - A }], denseOutput: true,
 });</code></pre>
           <div class="row">
             <span class="lab">regime</span>
@@ -371,8 +368,6 @@ ode.rungeKuttaAdaptive('rk45', cell, 0, 60, y0, {
               <button data-value="waves" aria-pressed="true">Waves</button>
               <button data-value="spots" aria-pressed="false">Spots</button>
             </div>
-          </div>
-          <div class="row">
             <label class="lab" style="display: flex; gap: 10px; align-items: center"
               >B
               <output id="rd-b-val"></output>
@@ -397,12 +392,12 @@ ode.rungeKuttaAdaptive('rk45', cell, 0, 60, y0, {
             <a class="docs-link" href="../modules/ode.html">ode in the API docs ↗</a>
           </p>
         </div>
-        <div class="stage react reveal">
+        <div class="stage sq react reveal">
           <span class="hint">drag to disturb</span>
           <canvas
             class="main"
             id="rd-canvas"
-            aria-label="Space-time diagram of a reaction-diffusion system on a ring"
+            aria-label="Reaction-diffusion pattern of u on a square dish of cells"
           ></canvas>
           <div class="td">
             <canvas

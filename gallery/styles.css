@@ -702,6 +702,10 @@ input[type='range']::-moz-range-thumb {
   .stage.sq {
     aspect-ratio: 1 / 0.98;
   }
+  /* the reaction chamber has a lot to say next to a square picture: equal columns keep its text short enough for one screen */
+  #reaction {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
 }
 @media (max-width: 900px) {
   .chamber,

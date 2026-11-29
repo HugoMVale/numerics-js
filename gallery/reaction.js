@@ -1,6 +1,7 @@
-// Chamber VI: reaction–diffusion. A ring of Brusselator cells (see brusselator.js) is advanced by
-// the implicit ode.trBdf2Adaptive; the limit cycle in the inset comes from ode.rungeKuttaAdaptive
-// with events and dense output.
+// Chamber VI: reaction–diffusion. A square dish of Brusselator cells (see brusselator.js) is advanced
+// by the implicit ode.trBdf2Adaptive with a banded Jacobian; its dense output supplies the frames
+// in between solver calls, and the limit cycle in the inset comes from ode.rungeKuttaAdaptive with
+// events and dense output.
 import { math } from 'numerics-js';
 import {
   $,
@@ -15,17 +16,17 @@ import {
   lineStep,
   reducedMotion
 } from './util.js';
-import { N, REGIMES, createField, hopfB, turingB } from './brusselator.js';
+import { M, REGIMES, createField, hopfB, turingB } from './brusselator.js';
 
-const KH = 200; // kymograph rows kept on screen
-const BAND = 0.24; // fraction of the stage height used by the live profile
-const KICK = 0.25; // how hard a pointer drag pushes u, per kymograph row
+const UP = 4; // the dish is drawn from a bicubic upsampling, UP pixels per cell
+const KICK = 1.6; // how hard a pointer drag pushes u, per unit of simulated time
+const FPS = 60; // frames per second the interpolated playback aims at
 const SLIDER = {
   waves: { min: 2.2, max: 4.4 },
   spots: { min: 2.5, max: 5.2 }
 };
 
-// colour table for the kymograph: deep navy → blue → cyan → near white (little-endian ABGR)
+// colour table for the dish: deep navy → blue → cyan → near white (little-endian ABGR)
 const lut = new Uint32Array(256);
 {
   const stops = [
@@ -47,6 +48,37 @@ const lut = new Uint32Array(256);
   }
 }
 
+// Hue of every cell in the inset: the angle around the middle of the dish.
+const cellHue = Array.from({ length: M * M }, (_, c) => {
+  const a = Math.atan2(Math.floor(c / M) + 0.5 - M / 2, (c % M) + 0.5 - M / 2);
+  return `hsl(${Math.round((360 * (a + Math.PI)) / (2 * Math.PI))} 85% 68%)`;
+});
+
+// Catmull-Rom taps for UP × upsampling: for output pixel X the four cells idx[4X..4X+3] (clamped at
+// the walls) with weights wgt[4X..4X+3]. Plain bilinear smoothing of 24 cells leaves a bead at every
+// cell centre; the cubic keeps the fronts smooth.
+const SM = M * UP;
+const idx = new Int32Array(4 * SM);
+const wgt = new Float64Array(4 * SM);
+for (let X = 0; X < SM; X++) {
+  const g = (X + 0.5) / UP - 0.5;
+  const i = Math.floor(g);
+  const f = g - i;
+  const f2 = f * f;
+  const f3 = f2 * f;
+  const w = [
+    -0.5 * f3 + f2 - 0.5 * f,
+    1.5 * f3 - 2.5 * f2 + 1,
+    -1.5 * f3 + 2 * f2 + 0.5 * f,
+    0.5 * f3 - 0.5 * f2
+  ];
+  for (let k = 0; k < 4; k++) {
+    idx[4 * X + k] = clamp(i - 1 + k, 0, M - 1);
+    wgt[4 * X + k] = w[k];
+  }
+}
+const rowPass = new Float64Array(M * SM);
+
 export function mountReaction() {
   const canvas = $('#rd-canvas');
   const cycleCanvas = $('#rd-cycle');
@@ -59,60 +91,91 @@ export function mountReaction() {
   const cst = createStage(cycleCanvas);
 
   const field = createField('waves');
+  const n = field.n;
   const rnd = math.createRng(7);
   let regime = 'waves';
 
-  // ---- kymograph buffer: one row per solver call, newest at the bottom -----------------------
+  // ---- dish buffer: u upsampled to UP pixels per cell, scaled to the canvas when drawn --------
   const buf = document.createElement('canvas');
-  buf.width = N;
-  buf.height = KH;
+  buf.width = SM;
+  buf.height = SM;
   const bctx = buf.getContext('2d');
-  const img = bctx.createImageData(N, KH);
+  const img = bctx.createImageData(SM, SM);
   const px32 = new Uint32Array(img.data.buffer);
-  const clearHistory = () => px32.fill(lut[0]);
   let lo = 0;
   let hi = 1;
+  let umaxNow = 4; // largest u and v on screen, followed slowly: they set the inset's extent
+  let vmaxNow = 5;
 
-  const pushRow = () => {
-    const u = field.y;
+  // the state on screen: a frame played back from the last solver call (interpolated by its dense
+  // output), or the state itself right after seeding
+  const shown = new Float64Array(n);
+
+  const paint = (jump = false) => {
     let mn = Infinity;
     let mx = -Infinity;
-    for (let i = 0; i < N; i++) {
-      if (u[i] < mn) mn = u[i];
-      if (u[i] > mx) mx = u[i];
+    let vmx = 0;
+    for (let c = 0; c < M * M; c++) {
+      const u = shown[2 * c];
+      if (u < mn) mn = u;
+      if (u > mx) mx = u;
+      if (shown[2 * c + 1] > vmx) vmx = shown[2 * c + 1];
     }
-    // follow the row's range slowly, but never stretch noise over the whole colour table
-    lo += (mn - lo) * 0.08;
-    hi += (mx - hi) * 0.08;
+    // follow the range slowly, but never stretch noise over the whole colour table
+    const k = jump ? 1 : 0.03;
+    lo += (mn - lo) * k;
+    hi += (mx - hi) * k;
+    umaxNow += (mx - umaxNow) * k;
+    vmaxNow += (vmx - vmaxNow) * k;
     const span = Math.max(hi - lo, 0.8);
     const mid = (hi + lo) / 2;
-    px32.copyWithin(0, N);
-    const base = (KH - 1) * N;
-    for (let i = 0; i < N; i++) {
-      const t = clamp((u[i] - (mid - span / 2)) / span, 0, 1);
-      px32[base + i] = lut[(t * 255) | 0];
+    // bicubic upsampling of u: along x for every cell row, then along y
+    for (let r = 0; r < M; r++) {
+      for (let X = 0; X < SM; X++) {
+        const o = 4 * X;
+        rowPass[r * SM + X] =
+          wgt[o] * shown[2 * (r * M + idx[o])] +
+          wgt[o + 1] * shown[2 * (r * M + idx[o + 1])] +
+          wgt[o + 2] * shown[2 * (r * M + idx[o + 2])] +
+          wgt[o + 3] * shown[2 * (r * M + idx[o + 3])];
+      }
     }
+    const lo0 = mid - span / 2;
+    for (let Y = 0; Y < SM; Y++) {
+      const o = 4 * Y;
+      const r0 = idx[o] * SM;
+      const r1 = idx[o + 1] * SM;
+      const r2 = idx[o + 2] * SM;
+      const r3 = idx[o + 3] * SM;
+      for (let X = 0; X < SM; X++) {
+        const v =
+          wgt[o] * rowPass[r0 + X] +
+          wgt[o + 1] * rowPass[r1 + X] +
+          wgt[o + 2] * rowPass[r2 + X] +
+          wgt[o + 3] * rowPass[r3 + X];
+        px32[Y * SM + X] = lut[(clamp((v - lo0) / span, 0, 1) * 255) | 0];
+      }
+    }
+    bctx.putImageData(img, 0, 0);
   };
 
   // ---- regime handling ---------------------------------------------------------------------
   let acc = 0;
-  let last = { steps: 0, decompositions: 0, evaluations: 0 };
-  let rows = 0;
+  let last = { steps: 0, decompositions: 0, evaluations: 0, ms: 0 };
+  let queue = null; // frames of the last solver call, not yet shown
+  let qi = 0;
 
   function seed() {
-    if (regime === 'waves') field.seedWaves();
-    else field.seedNoise(rnd, 0.06);
-    clearHistory();
-    let mn = Infinity;
-    let mx = -Infinity;
-    for (let i = 0; i < N; i++) {
-      mn = Math.min(mn, field.y[i]);
-      mx = Math.max(mx, field.y[i]);
+    if (regime === 'waves') {
+      // off-centre, so each press gives a slightly different spiral
+      field.seedSpiral(undefined, 0.4 + 0.2 * rnd(), 0.4 + 0.2 * rnd());
+    } else {
+      field.seedNoise(rnd, 0.06);
     }
-    lo = mn;
-    hi = mx;
+    shown.set(field.y);
+    queue = null;
     acc = 0;
-    rows = 0;
+    paint(true);
   }
 
   function describe() {
@@ -124,12 +187,12 @@ export function mountReaction() {
       readout.innerHTML =
         `<b>Hopf regime</b> · <i>B</i> = ${fmt(B, 2)} &gt; 1 + <i>A</i>² = ${fmt(bH, 2)}: every cell is a ` +
         `chemical clock with period <i>T</i> = ${fmt(field.cycle.period, 3)}. Diffusion couples ` +
-        `neighbours, so the ring keeps one wave circulating.<br>${fp}`;
+        `neighbours, so a spiral wave keeps turning.<br>${fp}`;
     } else if (B > bT && Dv > Du) {
       const kc = Math.sqrt(A / Math.sqrt(Du * Dv));
       readout.innerHTML =
         `<b>Turing regime</b> · ${fmt(bT, 2)} &lt; <i>B</i> = ${fmt(B, 2)} &lt; ${fmt(bH, 2)}: a quiet ` +
-        `cell is stable, but fast-diffusing <i>v</i> destabilises the ring into stationary spots, ` +
+        `cell is stable, but fast-diffusing <i>v</i> destabilises the dish into stationary spots, ` +
         `wavelength ≈ 2π/<i>k<sub>c</sub></i> = ${fmt((2 * Math.PI) / kc, 2)}.<br>${fp}`;
     } else {
       readout.innerHTML =
@@ -161,32 +224,36 @@ export function mountReaction() {
   });
   reseed.addEventListener('click', seed);
 
-  // ---- pointer: drag across the field to disturb u ------------------------------------------
-  const ptr = { x: -1, down: false };
+  // ---- pointer: drag across the dish to disturb u -------------------------------------------
+  const ptr = { x: -1, y: -1, down: false };
   canvas.style.touchAction = 'none';
-  const setX = (e) => {
-    ptr.x = clamp((pointerPos(e, canvas).x / st.w) * N, 0, N - 1e-6);
+  const setXY = (e) => {
+    const p = pointerPos(e, canvas);
+    ptr.x = clamp((p.x / st.w) * M, 0, M - 1e-6);
+    ptr.y = clamp((p.y / st.h) * M, 0, M - 1e-6);
   };
   canvas.addEventListener('pointerdown', (e) => {
     ptr.down = true;
     canvas.setPointerCapture(e.pointerId);
-    setX(e);
+    setXY(e);
   });
   canvas.addEventListener('pointermove', (e) => {
-    if (ptr.down || e.pointerType === 'mouse') setX(e);
+    if (ptr.down || e.pointerType === 'mouse') setXY(e);
   });
   canvas.addEventListener('pointerup', () => (ptr.down = false));
   canvas.addEventListener('pointercancel', () => (ptr.down = false));
   canvas.addEventListener('pointerleave', () => {
-    if (!ptr.down) ptr.x = -1;
+    if (!ptr.down) ptr.x = ptr.y = -1;
   });
 
   // ---- inset: the (u, v) plane with the limit cycle from rungeKuttaAdaptive -----------------
-  // Axis extents follow the limit cycle when there is one, the steady state otherwise.
+  // Axis extents follow the limit cycle when there is one, the steady state otherwise, and always
+  // leave room for what is on screen.
   const extent = () => {
     const { A, B } = field.params;
     const c = field.cycle;
-    return c && B > hopfB(A) ? [1.12 * c.umax, 1.12 * c.vmax] : [2.6 * A, 2.2 * (B / A)];
+    const [u0, v0] = c && B > hopfB(A) ? [1.12 * c.umax, 1.12 * c.vmax] : [2.6 * A, 2.2 * (B / A)];
+    return [Math.max(u0, 1.1 * umaxNow), Math.max(v0, 1.1 * vmaxNow)];
   };
   let UM = 4;
   let VM = 5;
@@ -226,15 +293,12 @@ export function mountReaction() {
     ctx.beginPath();
     ctx.arc(IX(A), IY(B / A), 3.6, 0, 6.2832);
     ctx.stroke();
-    // one dot per cell, hue follows position along the ring
-    const y = field.y;
-    for (let i = 0; i < N; i++) {
-      const u = clamp(y[i], 0, UM);
-      const v = clamp(y[N + i], 0, VM);
-      ctx.fillStyle = `hsl(${(360 * i) / N} 85% 68%)`;
-      ctx.beginPath();
-      ctx.arc(IX(u), IY(v), 2.2, 0, 6.2832);
-      ctx.fill();
+    // one dot per cell, hue follows the angle around the middle of the dish
+    for (let c = 0; c < M * M; c++) {
+      const u = clamp(shown[2 * c], 0, UM);
+      const v = clamp(shown[2 * c + 1], 0, VM);
+      ctx.fillStyle = cellHue[c];
+      ctx.fillRect(IX(u) - 1.6, IY(v) - 1.6, 3.2, 3.2);
     }
     ctx.font = '10px ui-monospace, Menlo, monospace';
     ctx.fillStyle = PALETTE.dim;
@@ -243,92 +307,48 @@ export function mountReaction() {
   }
 
   // ---- frame ---------------------------------------------------------------------------------
+  // The solver advances the dish in chunks of R.dt (a call costs tens of milliseconds, so it runs
+  // a few times a second). Its dense output gives `frames` states inside every chunk, which are
+  // played back at screen rate, so the motion is smooth in between.
+  const framesPer = (R) => Math.max(2, Math.round((R.dt / R.rate) * FPS));
   let hudTick = 0;
   setRegime('waves');
   onFrame(st, (dt) => {
     const R = REGIMES[regime];
+    const frames = framesPer(R);
+    const slice = R.dt / frames; // simulated time between two frames
     acc += dt * R.rate * (reducedMotion ? 0.4 : 1);
-    let n = 0;
-    while (acc >= R.row && n < 3) {
-      if (ptr.down && ptr.x >= 0) field.kick(ptr.x - 0.5, KICK);
-      last = field.step(R.row);
-      pushRow();
-      acc -= R.row;
-      rows++;
-      n++;
+    if (acc >= slice) {
+      if (!queue || qi >= frames) {
+        if (ptr.down && ptr.x >= 0) field.kick(ptr.x, ptr.y, KICK * R.dt);
+        const t0 = performance.now();
+        last = field.step(R.dt, frames);
+        last.ms = performance.now() - t0;
+        queue = last.frames;
+        qi = 0;
+      }
+      if (queue) shown.set(queue.subarray(qi * n, (qi + 1) * n));
+      else shown.set(field.y); // the solver gave up: show where it got to
+      qi++;
+      acc = Math.min(acc - slice, slice); // catch up a little, but never build a backlog
+      paint();
     }
-    if (acc > R.row * 3) acc = 0; // fell behind (tab was hidden): drop the backlog
 
     const { ctx, w, h } = st;
     if (!w) return;
     ctx.clearRect(0, 0, w, h);
-    const ky = h * (1 - BAND);
-
-    // kymograph
-    bctx.putImageData(img, 0, 0);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(buf, 0, 0, w, ky);
-    ctx.fillStyle = 'rgba(6,9,18,.28)';
-    ctx.fillRect(0, 0, w, ky);
-
-    // live profile
-    ctx.fillStyle = 'rgba(6,9,18,.86)';
-    ctx.fillRect(0, ky, w, h - ky);
-    ctx.strokeStyle = 'rgba(255,255,255,.14)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(0, ky + 0.5);
-    ctx.lineTo(w, ky + 0.5);
-    ctx.stroke();
-    const padT = 18;
-    const padB = 22;
-    const [um, vm] = extent();
-    const top = Math.max(um, vm);
-    const PY = (v) => ky + padT + (1 - v / top) * (h - ky - padT - padB);
-    const { A, B } = field.params;
-    ctx.setLineDash([2, 5]);
-    ctx.strokeStyle = 'rgba(255,255,255,.2)';
-    ctx.beginPath();
-    for (const lvl of [A, B / A]) {
-      ctx.moveTo(0, PY(lvl));
-      ctx.lineTo(w, PY(lvl));
-    }
-    ctx.stroke();
-    ctx.setLineDash([]);
-    const y = field.y;
-    for (const [off, col] of [
-      [N, PALETTE.rose],
-      [0, PALETTE.blue]
-    ]) {
-      ctx.beginPath();
-      for (let i = 0; i < N; i++) lineStep(ctx, i === 0, ((i + 0.5) / N) * w, PY(y[off + i]));
-      ctx.strokeStyle = rgba(col, 0.95);
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
-    }
-    ctx.font = '10px ui-monospace, Menlo, monospace';
-    ctx.fillStyle = rgba(PALETTE.blue, 1);
-    ctx.fillText('u', 12, ky + 14);
-    ctx.fillStyle = rgba(PALETTE.rose, 1);
-    ctx.fillText('v', 26, ky + 14);
-    ctx.fillStyle = PALETTE.dim;
-    ctx.fillText('x → (ring, periodic)', 44, ky + 14);
-    ctx.fillText('now', w - 30, ky - 6);
-    ctx.save();
-    ctx.translate(12, ky - 10);
-    ctx.rotate(-Math.PI / 2);
-    ctx.fillText('time →', 0, 0);
-    ctx.restore();
+    ctx.drawImage(buf, 0, 0, w, h);
+    ctx.fillStyle = 'rgba(6,9,18,.16)';
+    ctx.fillRect(0, 0, w, h);
 
     // pointer
     if (ptr.x >= 0) {
-      const x = (ptr.x / N) * w;
-      ctx.strokeStyle = rgba(PALETTE.cyan, ptr.down ? 0.9 : 0.4);
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = rgba(PALETTE.cyan, ptr.down ? 0.9 : 0.45);
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, h);
+      ctx.arc((ptr.x / M) * w, (ptr.y / M) * h, (w / M) * 2.4, 0, 6.2832);
       ctx.stroke();
     }
 
@@ -336,8 +356,8 @@ export function mountReaction() {
 
     if (++hudTick % 8 === 0) {
       hud.innerHTML =
-        `<b>trBdf2Adaptive</b> · ${2 * N} coupled ODEs · analytic Jacobian · ` +
-        `${last.steps} step${last.steps === 1 ? '' : 's'}, ${last.decompositions} LU per row`;
+        `<b>trBdf2Adaptive</b> · ${n.toLocaleString('en-US').replace(',', ' ')} ODEs · ` +
+        `banded kl = ku = ${field.band} · ${last.decompositions} LU · ${fmt(last.ms, 0)} ms per call`;
     }
   });
   new ResizeObserver(drawCycle).observe(cycleCanvas);
