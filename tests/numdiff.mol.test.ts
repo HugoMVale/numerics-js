@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { BandedMatrix } from '../src/linalg/BandedMatrix.js';
 import { Vector } from '../src/linalg/Vector.js';
 import { derivativeGridBanded } from '../src/numdiff.js';
 import { trBdf2Adaptive } from '../src/ode/trBdf2Adaptive.js';
@@ -156,4 +157,60 @@ describe('method of lines with derivativeGridBanded and trBdf2Adaptive', () => {
       });
     });
   }
+});
+
+describe('Neumann boundary conditions for the 1D heat equation (recipe of derivativeGridBanded)', () => {
+  const n = 101;
+  const nu = 0.1;
+  const h = 1 / (n - 1);
+  const D = derivativeGridBanded(n, { order: 2, h });
+
+  // L = nu * D with the end rows replaced by the ghost-point form.
+  const L = new BandedMatrix(n, D.kl, D.ku);
+  for (let i = 1; i < n - 1; i++) {
+    for (let j = i - 1; j <= i + 1; j++) L.set(i, j, nu * D.get(i, j));
+  }
+  const c = (2 * nu) / h ** 2;
+  L.set(0, 0, -c).set(0, 1, c);
+  L.set(n - 1, n - 2, c).set(n - 1, n - 1, -c);
+
+  it('the modified rows stay inside the band of the operator, and the band in use is tridiagonal', () => {
+    // BandedMatrix.set throws a RangeError outside the band, so building L above already checks
+    // the first claim; the second is the band that is handed to the solver.
+    let kl = 0;
+    let ku = 0;
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < n; j++) {
+        if (L.get(i, j) !== 0) {
+          kl = Math.max(kl, i - j);
+          ku = Math.max(ku, j - i);
+        }
+      }
+    }
+    expect([D.kl, D.ku]).toEqual([3, 3]);
+    expect([kl, ku]).toEqual([1, 1]);
+  });
+
+  it('the solution matches exp(-nu pi^2 t) cos(pi x) and the solver succeeds', () => {
+    const f: DerivativeFunction = (_t, y, out) => L.mulVec(y, out);
+    const jac: BandedJacobianFunction = (_t, _y, J) => {
+      for (let i = 0; i < n; i++) {
+        for (let j = Math.max(0, i - 1); j <= Math.min(n - 1, i + 1); j++) J.set(i, j, L.get(i, j));
+      }
+      return J;
+    };
+    const y0 = Array.from({ length: n }, (_, i) => Math.cos(Math.PI * i * h));
+    const r = trBdf2Adaptive(f, 0, 1, y0, { atol: 1e-8, rtol: 1e-6, kl: 1, ku: 1, jac });
+    expect(r.success).toBe(true);
+    const decay = Math.exp(-nu * Math.PI ** 2);
+    const y = lastRow(r);
+    let err = 0;
+    for (let i = 0; i < n; i++) err = Math.max(err, Math.abs(y[i] - decay * y0[i]));
+    expect(err).toBeLessThan(5e-5);
+    expect(err).toBeGreaterThan(1e-6); // the O(h^2) error is really there, not a vacuous bound
+    // Zero flux conserves the mean (trapezoid rule): the decay of the cos mode keeps it at 0.
+    let mean = 0;
+    for (let i = 0; i < n; i++) mean += (i === 0 || i === n - 1 ? 0.5 : 1) * y[i] * h;
+    expect(Math.abs(mean)).toBeLessThan(1e-6);
+  });
 });

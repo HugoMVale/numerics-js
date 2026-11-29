@@ -10,6 +10,12 @@
  *   automatic step-size and error control.
  * - Use {@link trBdf2Adaptive} for stiff problems at moderate tolerances. It is second-order
  *   accurate and L-stable, and offers the same automatic step-size and error control.
+ *   For method-of-lines systems whose Jacobian is banded (1D and 2D grids), pass the numbers of
+ *   sub- and superdiagonals as the `kl` and `ku` options: the Jacobian and the Newton iteration
+ *   then use band storage, in `O(n (kl + ku))` memory and time instead of `O(n^2)`. The Jacobian
+ *   is then either differenced (`min(kl + ku + 1, n)` evaluations of the function) or supplied as
+ *   a {@link BandedJacobianFunction}. The grid operators `derivativeGrid` and
+ *   `derivativeGridBanded` of the `numdiff` module build the spatial part of such systems.
  * - Use {@link rungeKuttaFixed} when the time grid is prescribed or a fixed step size is required.
  * - Use {@link createVelocityVerlet} for second-order mechanical systems, especially long-running
  *   conservative simulations.

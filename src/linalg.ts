@@ -1,3 +1,20 @@
+/**
+ * Vectors, matrices and linear solvers.
+ *
+ * - {@link Vector} is the numeric vector shared by all modules, and {@link Matrix} the dense
+ *   matrix, with solvers, factorizations (LU, QR, Cholesky, SVD), least squares, the
+ *   pseudoinverse and eigenvalue methods. {@link Vec3} is a small value type for 3D geometry.
+ * - Use {@link BandedMatrix} for a square matrix whose nonzero entries lie within `kl`
+ *   subdiagonals and `ku` superdiagonals of the diagonal, such as the matrices of finite
+ *   differences on a grid. Its LAPACK band storage and its LU need `O(n (kl + ku))` memory and
+ *   about `O(n kl (kl + ku))` time instead of `O(n^2)` and `O(n^3)`, so banded storage pays off
+ *   when the band is much narrower than `n`; for a band comparable to `n`, use {@link Matrix}.
+ * - Use {@link tridiagonalLU} and {@link solveTridiagonalLU}, or {@link solveTridiagonal} for
+ *   a single system, when the band is `kl = ku = 1` and the three diagonals are available as
+ *   vectors: no matrix object is needed.
+ *
+ * @module linalg
+ */
 export { Vector } from './linalg/Vector.js';
 export type { VectorLike } from './linalg/Vector.js';
 export { Matrix } from './linalg/Matrix.js';

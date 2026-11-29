@@ -140,6 +140,49 @@ console.log('time (ms):', Math.round(ms));
 `
   },
   {
+    title: '1D heat equation (method of lines with derivativeGridBanded)',
+    code: `import { linalg, numdiff, ode } from 'numerics-js';
+
+// 1D heat equation u_t = D u_xx by the method of lines, with a banded Jacobian.
+
+const D = 0.01; // diffusivity
+const n = 101; // grid points on [0, 1]; the two end values are held at 0
+const h = 1 / (n - 1);
+const m = n - 2; // unknowns: the interior values
+
+// Spatial operator: second-derivative matrix in band storage. Its interior rows are
+// tridiagonal, so the Jacobian of the system has one sub- and one superdiagonal.
+const L = numdiff.derivativeGridBanded(n, { order: 2, h });
+
+const u = new linalg.Vector(n); // whole grid, end values stay 0
+const Lu = new linalg.Vector(n);
+const f: ode.DerivativeFunction = (_t, y, out) => {
+    u.data.set(y.data, 1);
+    L.mulVec(u, Lu);
+    for (let i = 0; i < m; i++) out.data[i] = D * Lu.data[i + 1];
+    return out;
+};
+
+// The system is linear, so the banded Jacobian is D times the interior block of L.
+const jac: ode.BandedJacobianFunction = (_t, _y, J) => {
+    for (let i = 0; i < m; i++) {
+        for (let j = Math.max(0, i - 1); j <= Math.min(m - 1, i + 1); j++) {
+            J.set(i, j, D * L.get(i + 1, j + 1));
+        }
+    }
+    return J;
+};
+
+const u0 = Array.from({ length: m }, (_, i) => Math.sin(Math.PI * (i + 1) * h));
+const result = ode.trBdf2Adaptive(f, 0, 1, u0, { rtol: 1e-6, atol: 1e-8, kl: 1, ku: 1, jac });
+
+// The exact solution is sin(πx) exp(-D π² t); compare at the midpoint at t = 1.
+const middle = result.y.get(result.y.rows - 1, (m - 1) / 2);
+console.log('success:', result.success, 'steps:', result.t.size - 1);
+console.log('u(0.5, 1):', middle, 'exact:', Math.exp(-D * Math.PI ** 2));
+`
+  },
+  {
     title: 'Solve a linear system',
     code: `import { Matrix, Vector } from 'numerics-js/linalg';
 

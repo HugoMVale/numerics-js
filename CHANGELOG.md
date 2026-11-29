@@ -22,6 +22,13 @@ While the major version is `0`, minor releases may contain breaking changes.
 - `ode`: the `jac` option of `trBdf2Adaptive` is typed `JacobianFunction | BandedJacobianFunction`, so that it can serve both layouts. A TypeScript caller that passes an inline callback with untyped parameters (`jac: (t, y, J) => ...`) must now annotate it (`jac: ((t, y, J) => ...) satisfies JacobianFunction`) or declare it as a `JacobianFunction`; callbacks declared with their type, and JavaScript callers, are unaffected, and the dense behavior is unchanged.
 - `interpolate`: the tridiagonal solver moved from `src/interpolate/tridiagonal.ts` to `src/linalg/tridiagonal.ts`; the cubic splines are unchanged and use its allocation-free internal kernels.
 
+### Documentation
+
+- Module overviews for `numdiff` and `linalg` (new), and for `ode` (banded option of `trBdf2Adaptive`, pointer to the grid operators), in the "choose a method" style of `integrate` and `optimize`.
+- README: a second example, "PDEs by the method of lines" (1D heat equation with `numdiff.derivativeGridBanded` and `ode.trBdf2Adaptive` with `kl`/`ku`), and the module list now mentions the banded and tridiagonal solvers, the grid operators and the banded Jacobians.
+- `numdiff.derivativeGridBanded`: a Neumann (zero-flux) boundary recipe for the second-order operator, checked against the exact solution and covered by a unit test, next to the Dirichlet one.
+- Playground: a 1D method-of-lines example.
+
 ## [0.1.0] - 2026-11-27
 
 First public release.

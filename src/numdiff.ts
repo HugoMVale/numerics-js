@@ -1,6 +1,28 @@
 /**
  * Numerical differentiation methods using finite differences.
  *
+ * Choose a method based on what is differentiated:
+ *
+ * - Use {@link derivativeCentered} for the derivative of a scalar function of one variable.
+ * - Use {@link gradientForward} for the gradient of a scalar function of several variables.
+ * - Use {@link jacobianForward} for the Jacobian of a vector function, and
+ *   {@link hessianForward} for the Hessian of a scalar function.
+ * - Use {@link jacobianForwardBanded} instead of {@link jacobianForward} when component `k` of the
+ *   function depends only on `x[k - kl]` to `x[k + ku]`, as in a method-of-lines system: it
+ *   returns a `BandedMatrix` and needs about `kl + ku + 1` evaluations of the function instead of
+ *   one per variable.
+ *
+ * For values sampled on a grid, rather than a function:
+ *
+ * - Use {@link derivativeGrid} to differentiate values on a uniform or non-uniform 1D grid, to any
+ *   order and with a chosen accuracy.
+ * - Use {@link derivativeGridBanded} for the same operator as a `BandedMatrix`, to apply it
+ *   repeatedly or to pass it, with `kl` and `ku`, as the Jacobian of a linear method-of-lines
+ *   system to `ode.trBdf2Adaptive`. Boundary conditions are imposed by the caller; see its
+ *   examples for the Dirichlet and Neumann cases.
+ * - Use {@link weightsFornberg} for the raw stencil weights of a derivative of any order at any
+ *   point on arbitrary distinct nodes, when the grid operators do not fit.
+ *
  * @module numdiff
  */
 
@@ -1258,6 +1280,13 @@ export function derivativeGrid(u: VectorLike, options: DerivativeGridOptions): V
  * The result can be passed to the banded Jacobian path of `ode.trBdf2Adaptive`: use
  * `kl: D.kl` and `ku: D.ku`. For a dense matrix, use `D.toMatrix()`.
  *
+ * **Boundary conditions** are the caller's job. The second example imposes Dirichlet values by
+ * dropping the end rows; the third imposes zero flux (Neumann, `u_x = 0`) by replacing them with
+ * the ghost-point form, which stays within the band returned here. That recipe is for the
+ * second-order operator (`order: 2`, `accuracy: 2`), whose interior rows are 3-point stencils;
+ * for a higher `accuracy` the boundary rows must be wider too, to keep the order of the
+ * interior, and the recipe does not provide them.
+ *
  * **Periodic boundaries** are not supported: they add entries in the corners of the matrix, which
  * is then not banded. **2D grids** are not covered either; a Laplacian on an `nx` by `ny` grid
  * is assembled from the 1D matrices in the last example.
@@ -1346,6 +1375,74 @@ export function derivativeGrid(u: VectorLike, options: DerivativeGridOptions): V
  * ```text
  * operator band: kl = 3, ku = 3
  * { success: true, steps: 6, maxError: 0.000005198328542510566 }
+ * ```
+ *
+ * @example
+ * ```ts
+ * import { BandedMatrix } from 'numerics-js/linalg';
+ * import { derivativeGridBanded } from 'numerics-js/numdiff';
+ * import {
+ *     trBdf2Adaptive,
+ *     type BandedJacobianFunction,
+ *     type DerivativeFunction
+ * } from 'numerics-js/ode';
+ *
+ * // Heat equation u_t = nu u_xx on (0, 1) with zero flux, u_x(0) = u_x(1) = 0, and
+ * // u(x, 0) = cos(pi x), on n = 101 points. All n values are unknowns.
+ * const n = 101;
+ * const nu = 0.1;
+ * const h = 1 / (n - 1);
+ * const D = derivativeGridBanded(n, { order: 2, h });
+ *
+ * // L = nu * D with the two end rows replaced by the ghost-point form u_xx ~ 2 (u_1 - u_0) / h^2
+ * // at x = 0 and 2 (u_{n-2} - u_{n-1}) / h^2 at x = 1. L has the band of D, so BandedMatrix.set
+ * // would throw a RangeError for an entry outside it.
+ * const L = new BandedMatrix(n, D.kl, D.ku);
+ * for (let i = 1; i < n - 1; i++) {
+ *     for (let j = i - 1; j <= i + 1; j++) L.set(i, j, nu * D.get(i, j));
+ * }
+ * const c = (2 * nu) / h ** 2;
+ * L.set(0, 0, -c).set(0, 1, c);
+ * L.set(n - 1, n - 2, c).set(n - 1, n - 1, -c);
+ *
+ * // The rows that were replaced are tighter than the ones they replace: the band that is
+ * // actually used is tridiagonal, and that is the band to hand to the solver.
+ * let kl = 0;
+ * let ku = 0;
+ * for (let i = 0; i < n; i++) {
+ *     for (let j = 0; j < n; j++) {
+ *         if (L.get(i, j) !== 0) {
+ *             kl = Math.max(kl, i - j);
+ *             ku = Math.max(ku, j - i);
+ *         }
+ *     }
+ * }
+ * console.log(`operator band: kl = ${D.kl}, ku = ${D.ku}; band in use: kl = ${kl}, ku = ${ku}`);
+ *
+ * const f: DerivativeFunction = (_t, y, out) => L.mulVec(y, out);
+ * const jac: BandedJacobianFunction = (_t, _y, J) => {
+ *     for (let i = 0; i < n; i++) {
+ *         for (let j = Math.max(0, i - kl); j <= Math.min(n - 1, i + ku); j++) J.set(i, j, L.get(i, j));
+ *     }
+ *     return J;
+ * };
+ * const y0 = Array.from({ length: n }, (_, i) => Math.cos(Math.PI * i * h));
+ * const result = trBdf2Adaptive(f, 0, 1, y0, { atol: 1e-8, rtol: 1e-6, kl, ku, jac });
+ *
+ * const decay = Math.exp(-nu * Math.PI ** 2);
+ * let maxError = 0;
+ * y0.forEach((y, i) => {
+ *     maxError = Math.max(maxError, Math.abs(result.y.get(result.y.rows - 1, i) - decay * y));
+ * });
+ * console.log(`success: ${result.success}, steps: ${result.t.size - 1}`);
+ * console.log(`max error vs exp(-nu pi^2 t) cos(pi x): ${maxError.toExponential(2)}`);
+ * ```
+ *
+ * Output:
+ * ```text
+ * operator band: kl = 3, ku = 3; band in use: kl = 1, ku = 1
+ * success: true, steps: 39
+ * max error vs exp(-nu pi^2 t) cos(pi x): 1.98e-5
  * ```
  *
  * @example

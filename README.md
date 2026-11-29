@@ -18,7 +18,7 @@ to fill the gap.
 It aims to be a small, dependable scientific toolbox that runs wherever
 JavaScript does: pure TypeScript, no dependencies, and native ESM for the browser
 and Node.js. The modules share `Vector` and `Matrix` and are designed to compose;
-the example below combines an ODE solver, adaptive quadrature, and a root finder
+the pendulum example below combines an ODE solver, adaptive quadrature, and a root finder
 in a few lines of ordinary TypeScript. Names and conventions follow NumPy and
 SciPy where that makes sense (`linspace`, `curveFit`, ODE events), and key
 algorithms are validated against SciPy.
@@ -29,7 +29,9 @@ algorithms are validated against SciPy.
 npm install numerics-js
 ```
 
-## Example
+## Examples
+
+### Pendulum
 
 The period of a pendulum is a classic: it is constant for small swings, but grows with
 the amplitude through an elliptic integral. This example computes it in two independent ways,
@@ -90,13 +92,72 @@ small-angle period: 2.0060666807106475
 amplitude for +10 % (deg): 69.33
 ```
 
+### PDEs by the method of lines
+
+Discretizing a PDE in space turns it into a large, stiff, banded system of ODEs. The grid
+operators of `numdiff` build the spatial operator in band storage, and `ode.trBdf2Adaptive`
+takes its bandwidth through `kl` and `ku`, so the Jacobian, the Newton iteration and the linear
+solves all work on the band instead of an `n × n` matrix. The example solves the 1D heat equation
+`u_t = D u_xx` on `[0, 1]` with `u = 0` at both ends and compares it with the exact solution.
+
+```ts
+import { linalg, numdiff, ode } from 'numerics-js';
+
+const D = 0.01; // diffusivity
+const n = 101; // grid points on [0, 1]; the two end values are held at 0
+const h = 1 / (n - 1);
+const m = n - 2; // unknowns: the interior values
+
+// Spatial operator: second-derivative matrix in band storage. Its interior rows are
+// tridiagonal, so the Jacobian of the system has one sub- and one superdiagonal.
+const L = numdiff.derivativeGridBanded(n, { order: 2, h });
+
+const u = new linalg.Vector(n); // whole grid, end values stay 0
+const Lu = new linalg.Vector(n);
+const f: ode.DerivativeFunction = (_t, y, out) => {
+  u.data.set(y.data, 1);
+  L.mulVec(u, Lu);
+  for (let i = 0; i < m; i++) out.data[i] = D * Lu.data[i + 1];
+  return out;
+};
+
+// The system is linear, so the banded Jacobian is D times the interior block of L.
+const jac: ode.BandedJacobianFunction = (_t, _y, J) => {
+  for (let i = 0; i < m; i++) {
+    for (let j = Math.max(0, i - 1); j <= Math.min(m - 1, i + 1); j++) {
+      J.set(i, j, D * L.get(i + 1, j + 1));
+    }
+  }
+  return J;
+};
+
+const u0 = Array.from({ length: m }, (_, i) => Math.sin(Math.PI * (i + 1) * h));
+const result = ode.trBdf2Adaptive(f, 0, 1, u0, { rtol: 1e-6, atol: 1e-8, kl: 1, ku: 1, jac });
+
+// The exact solution is sin(πx) exp(-D π² t); compare at the midpoint at t = 1.
+const middle = result.y.get(result.y.rows - 1, (m - 1) / 2);
+console.log('success:', result.success, 'steps:', result.t.size - 1);
+console.log('u(0.5, 1):', middle, 'exact:', Math.exp(-D * Math.PI ** 2));
+```
+
+Output:
+
+```text
+success: true steps: 6
+u(0.5, 1): 0.9060232541174655 exact: 0.906018055788923
+```
+
+As an order of magnitude only (it depends on the machine and the problem), banded mode was more
+than ten times faster than the dense one on a 2D reaction-diffusion problem with 2,500
+unknowns. The API reference shows the Neumann (zero-flux) case and a 2D Laplacian.
+
 ## What’s included
 
-- `linalg`: `Vector`, `Matrix`, and `Vec3`, with solvers, factorizations (LU, QR, Cholesky, SVD), least squares and pseudoinverse, and eigenvalue methods.
+- `linalg`: `Vector`, `Matrix`, and `Vec3`, with solvers, factorizations (LU, QR, Cholesky, SVD), least squares and pseudoinverse, and eigenvalue methods; banded (`BandedMatrix`) and tridiagonal solvers.
 - `integrate`: sampled-data rules and adaptive quadrature, including infinite intervals.
 - `interpolate`: linear, shape-preserving (PCHIP) and cubic spline interpolation for scalar and vector-valued data.
-- `numdiff`: finite-difference derivatives, gradients, Jacobians and Hessians.
-- `ode`: fixed-step and adaptive Runge-Kutta solvers, an adaptive implicit solver for stiff problems, plus velocity Verlet integration.
+- `numdiff`: finite-difference derivatives, gradients, Jacobians and Hessians; stencils and grid derivative operators, and banded Jacobians.
+- `ode`: fixed-step and adaptive Runge-Kutta solvers, an adaptive implicit solver for stiff problems, banded Jacobians for method-of-lines systems, plus velocity Verlet integration.
 - `optimize`: scalar and multidimensional derivative-free optimization, gradient-based quasi-Newton minimization, Levenberg-Marquardt nonlinear least squares, and nonlinear curve fitting with parameter uncertainties.
 - `roots`: scalar bisection, Brent, and secant methods, plus quasi-Newton system solving.
 - `special`: Bessel functions `J_n`, `Y_n`, `I_n` and `K_n` of integer order (with exponentially scaled `I_n` and `K_n`), the positive zeros of `J_n` and `Y_n`, the error function and its complement, and the gamma function and its logarithm.
