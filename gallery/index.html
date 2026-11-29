@@ -347,21 +347,17 @@ ode.rungeKuttaFixed('rk4', rhs, 0, h, [x, y], h);</code></pre>
           <p>
             The Brusselator is a four-step autocatalytic reaction whose concentrations <i>u</i> and
             <i>v</i> can settle, tick like a clock, or, once they diffuse, organise themselves in
-            space. Here it lives in a square dish of 24 × 24 cells: every cell is an ODE that talks
-            to its four neighbours, which makes 1 152 coupled equations, stiff because of the
-            diffusion. A cell only reaches unknowns within 2 × 24 places of itself, so the Jacobian
-            is banded; telling the solver so makes each factorisation several times cheaper than a
-            dense one on this grid, and the gap widens as the grid grows. The picture shows
-            <i>u</i>. Drag across it to disturb the chemistry.
+            space. Here it lives on a ring of 72 cells: every cell is an ODE and every cell talks to
+            its neighbours, which makes 144 coupled equations, stiff because of the diffusion. The
+            picture is a space–time diagram, with the ring running left to right and time flowing
+            upward. Drag across it to disturb the chemistry.
           </p>
           <pre class="call"><code>import { ode } from 'numerics-js';
 
-// 24 × 24 cells × (u, v) = 1 152 coupled, stiff ODEs
+// 72 cells × (u, v) = 144 coupled, stiff ODEs
 const res = ode.trBdf2Adaptive(rhs, 0, dt, state, {
-  jac,            // analytic Jacobian, filled into a banded matrix
-  kl: 48, ku: 48, // a cell only couples to unknowns ≤ 48 places away
+  jac,          // analytic Jacobian: reaction + diffusion
   rtol: 1e-4,
-  denseOutput: true, // frames in between calls, for smooth motion
 });
 // limit cycle of one cell: events give the period,
 // dense output samples it at any phase
@@ -401,12 +397,12 @@ ode.rungeKuttaAdaptive('rk45', cell, 0, 60, y0, {
             <a class="docs-link" href="../modules/ode.html">ode in the API docs ↗</a>
           </p>
         </div>
-        <div class="stage sq react reveal">
+        <div class="stage react reveal">
           <span class="hint">drag to disturb</span>
           <canvas
             class="main"
             id="rd-canvas"
-            aria-label="Reaction-diffusion pattern of u on a square dish of cells"
+            aria-label="Space-time diagram of a reaction-diffusion system on a ring"
           ></canvas>
           <div class="td">
             <canvas
