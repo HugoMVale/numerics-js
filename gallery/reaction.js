@@ -1,5 +1,5 @@
 // Chamber VI: reaction–diffusion. A square dish of Brusselator cells (see brusselator.js) is advanced
-// by the implicit ode.trBdf2Adaptive with a banded Jacobian; its dense output supplies the frames
+// by the implicit ode.trBdf2AdaptiveBanded; its dense output supplies the frames
 // in between solver calls, and the limit cycle in the inset comes from ode.rungeKuttaAdaptive with
 // events and dense output.
 import { math } from 'numerics-js';
@@ -356,7 +356,7 @@ export function mountReaction() {
 
     if (++hudTick % 8 === 0) {
       hud.innerHTML =
-        `<b>trBdf2Adaptive</b> · ${n.toLocaleString('en-US').replace(',', ' ')} ODEs · ` +
+        `<b>trBdf2AdaptiveBanded</b> · ${n.toLocaleString('en-US').replace(',', ' ')} ODEs · ` +
         `banded kl = ku = ${field.band} · ${last.decompositions} LU · ${fmt(last.ms, 0)} ms per call`;
     }
   });

@@ -255,7 +255,7 @@ export function createField(regime = 'waves', m = M) {
      * and stay smooth. `frames` is null when the solver failed.
      */
     step(dt, frames = 1) {
-      const res = ode.trBdf2Adaptive(rhs, 0, dt, y, {
+      const res = ode.trBdf2AdaptiveBanded(rhs, 0, dt, y, {
         rtol: 1e-4,
         atol: 1e-6,
         kl: band,

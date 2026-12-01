@@ -73,6 +73,7 @@ describe('public API', () => {
     expect(typeof ode.rungeKuttaFixed).toBe('function');
     expect(typeof ode.rungeKuttaAdaptive).toBe('function');
     expect(typeof ode.trBdf2Adaptive).toBe('function');
+    expect(typeof ode.trBdf2AdaptiveBanded).toBe('function');
     expect(typeof ode.createVelocityVerlet).toBe('function');
     expect(typeof ode.wrapAllocatingDerivative).toBe('function');
     expect(typeof optimize.brent).toBe('function');
@@ -211,7 +212,7 @@ describe('public API', () => {
     expect('OdeDenseOutput' in ode).toBe(false);
   });
 
-  it('exposes the banded Jacobian of trBdf2Adaptive through the public entry points', () => {
+  it('exposes trBdf2AdaptiveBanded through the public entry points', () => {
     const f: ode.DerivativeFunction = (_t, y, out) => {
       out.data[0] = -2 * y.data[0] + y.data[1];
       out.data[1] = y.data[0] - 2 * y.data[1];
@@ -220,8 +221,8 @@ describe('public API', () => {
     const jac: ode.BandedJacobianFunction = (_t, _y, J: linalg.BandedMatrix) =>
       J.set(0, 0, -2).set(0, 1, 1).set(1, 0, 1).set(1, 1, -2);
     const y0 = new linalg.Vector([1, 0]);
-    const analytic = ode.trBdf2Adaptive(f, 0, 1, y0, { kl: 1, ku: 1, jac });
-    const differenced = ode.trBdf2Adaptive(f, 0, 1, y0, { kl: 1, ku: 1 });
+    const analytic = ode.trBdf2AdaptiveBanded(f, 0, 1, y0, { kl: 1, ku: 1, jac });
+    const differenced = ode.trBdf2AdaptiveBanded(f, 0, 1, y0, { kl: 1, ku: 1 });
     expect(analytic.success && differenced.success).toBe(true);
 
     const J = numdiff.jacobianForwardBanded((x) => f(0, x, new linalg.Vector(2)), y0, {

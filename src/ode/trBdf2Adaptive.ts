@@ -146,44 +146,36 @@ export interface TrBdf2AdaptiveOptions extends OdeAdaptiveOptions {
    */
   maxSteps?: number;
   /**
-   * Optional analytic Jacobian `∂f/∂y`. Without `kl` and `ku` it is a {@link JacobianFunction}
-   * that fills a dense `n x n` {@link Matrix}; with them it is a {@link BandedJacobianFunction}
-   * that fills a {@link BandedMatrix}. Because the two types cannot be told apart at run time,
-   * a callback written for one must not be combined with the other layout. When omitted, the
-   * Jacobian is approximated by forward finite differences, which costs `n + 1` derivative
-   * evaluations per refresh, where `n` is the number of state components, or
-   * `min(kl + ku + 1, n) + 1` in banded mode.
+   * Optional analytic Jacobian `∂f/∂y`: fills the dense `n x n` {@link Matrix} and returns it.
+   * When omitted, the Jacobian is approximated by forward finite differences, which costs
+   * `n + 1` derivative evaluations per refresh, where `n` is the number of state components.
+   * For a banded Jacobian, see {@link trBdf2AdaptiveBanded}.
    */
-  jac?: JacobianFunction | BandedJacobianFunction;
+  jac?: JacobianFunction;
+}
+
+/**
+ * Options of {@link trBdf2AdaptiveBanded}: those of {@link TrBdf2AdaptiveOptions}, with the
+ * bandwidths of the Jacobian and an analytic Jacobian that fills a {@link BandedMatrix}.
+ */
+export interface TrBdf2AdaptiveBandedOptions extends Omit<TrBdf2AdaptiveOptions, 'jac'> {
   /**
-   * Number of subdiagonals of the Jacobian `∂f/∂y`, which switches the solver to banded mode:
-   * `∂f_i/∂y_j = 0` for `i - j > kl`. Must be given together with `ku`, as a non-negative
-   * integer; a value of `n` or more is clamped to `n - 1`. See {@link TrBdf2AdaptiveOptions.ku}.
-   * @default undefined (dense Jacobian)
+   * Number of subdiagonals of the Jacobian `∂f/∂y`: `∂f_i/∂y_j = 0` for `i - j > kl`. A
+   * non-negative integer; a value of `n` or more is clamped to `n - 1`.
    */
-  kl?: number;
+  kl: number;
   /**
-   * Number of superdiagonals of the Jacobian `∂f/∂y`: `∂f_i/∂y_j = 0` for `j - i > ku`. Must be
-   * given together with `kl`, as a non-negative integer; a value of `n` or more is clamped to
-   * `n - 1`.
-   *
-   * In banded mode the Jacobian, the iteration matrix `I - (1 - sqrt(2)/2) h J` and its LU
-   * factors are held in LAPACK band storage ({@link BandedMatrix}), so the memory is
-   * `O(n (kl + ku))` instead of `O(n^2)` and each Newton iteration costs `O(n (kl + ku))`
-   * instead of `O(n^2)`. The results are those of the dense mode up to rounding. A finite-difference
-   * Jacobian is obtained with {@link jacobianForwardBanded}, by perturbing columns that are
-   * `kl + ku + 1` apart together. If `kl + ku >= n - 1` the band covers the whole matrix: the
-   * solver does not fall back to dense storage but runs banded on the full band, which gives the
-   * same results with no saving.
-   *
-   * **The band is a promise.** It is not verified. A function that depends on a state
-   * component outside the declared band makes the finite-difference Jacobian wrong without
-   * any error, and an analytic one cannot represent the entry. Periodic boundary conditions,
-   * such as a ring of cells, add entries in the corners of the Jacobian and are therefore not
-   * banded; declaring the band for them is wrong, and the dense mode must be used.
-   * @default undefined (dense Jacobian)
+   * Number of superdiagonals of the Jacobian `∂f/∂y`: `∂f_i/∂y_j = 0` for `j - i > ku`. A
+   * non-negative integer; a value of `n` or more is clamped to `n - 1`.
    */
-  ku?: number;
+  ku: number;
+  /**
+   * Optional analytic Jacobian `∂f/∂y`: fills the {@link BandedMatrix} and returns it. When
+   * omitted, the Jacobian is approximated by forward finite differences with
+   * {@link jacobianForwardBanded}, which costs `min(kl + ku + 1, n) + 1` derivative evaluations
+   * per refresh, where `n` is the number of state components.
+   */
+  jac?: BandedJacobianFunction;
 }
 
 /**
@@ -226,21 +218,8 @@ export interface TrBdf2AdaptiveOptions extends OdeAdaptiveOptions {
  * because of a terminal event or a failure, it covers the part that was
  * solved.
  *
- * **Banded Jacobians.** Systems from the method of lines on a 1D or 2D grid have a Jacobian that
- * is zero outside a narrow band around the diagonal. With the options `kl` and `ku` (the numbers
- * of sub- and superdiagonals) the Jacobian, the iteration matrix and its LU factors are kept in
- * LAPACK band storage ({@link BandedMatrix}), which cuts memory from `O(n^2)` to
- * `O(n (kl + ku))` and each Newton iteration from `O(n^2)` to `O(n (kl + ku))`. An analytic
- * Jacobian is then a {@link BandedJacobianFunction}; otherwise it is estimated with
- * {@link jacobianForwardBanded}, at `min(kl + ku + 1, n) + 1` evaluations of `f` per refresh
- * instead of `n + 1`. The same steps are taken as in dense mode, up to rounding. Without `kl` and
- * `ku` nothing changes. On a 1D grid `kl = ku = 1`; on an `m x m` grid numbered row by row with a
- * five-point stencil `kl = ku = m`. The band is a promise that is not verified, and the solver
- * is never faster than the band allows: with `kl + ku >= n - 1` it still runs banded, on the full
- * band, with no saving. **Periodic boundary conditions** (a ring of cells, as in a periodic
- * Brusselator) couple the first and the last cell and add entries in the corners of the Jacobian:
- * such a Jacobian is not banded, and declaring a band for it gives wrong results, so use the dense
- * mode for it.
+ * For a Jacobian that is zero outside a known narrow band, as in method-of-lines systems on a grid,
+ * use {@link trBdf2AdaptiveBanded}, which keeps it in band storage.
  *
  * Step-size underflow and exceeding `maxSteps` do not throw: they return an unsuccessful result
  * (`success === false`) with the reason in `message`.
@@ -273,11 +252,9 @@ export interface TrBdf2AdaptiveOptions extends OdeAdaptiveOptions {
  * and so is `denseOutput` when the `denseOutput` option was.
  * @throws {RangeError} If the state has no components or a non-finite component, `t0` or `tEnd`
  * is not finite, tolerances are invalid, a step-size or controller limit is invalid, an event
- * option is invalid, only one of `kl` and `ku` is given, or one of them is not a non-negative
- * integer. A banded Jacobian callback that writes outside the band also throws a `RangeError`
- * (from `BandedMatrix.set`).
- * @throws {TypeError} If `y0` is not a `VectorLike`, if an event function is not a
- * function, or if `kl` or `ku` is not a number.
+ * option is invalid, or `kl` or `ku` is given (they are options of {@link trBdf2AdaptiveBanded}).
+ * @throws {TypeError} If `y0` is not a `VectorLike` or if an event function is not a
+ * function.
  *
  * @example
  * ```ts
@@ -464,11 +441,65 @@ export interface TrBdf2AdaptiveOptions extends OdeAdaptiveOptions {
  * ```text
  * { steps: 533, points: 101, maxError: 9.004891221575662e-8 }
  * ```
+ */
+export function trBdf2Adaptive(
+  f: DerivativeFunction,
+  t0: number,
+  tEnd: number,
+  y0: VectorLike,
+  options: TrBdf2AdaptiveOptions = {}
+): OdeResult {
+  if ('kl' in options || 'ku' in options) {
+    throw new RangeError('trBdf2Adaptive: kl and ku are options of trBdf2AdaptiveBanded.');
+  }
+  return solveTrBdf2('trBdf2Adaptive', f, t0, tEnd, y0, options, false);
+}
+
+/**
+ * Integrates the stiff system `dy/dt = f(t, y)` like {@link trBdf2Adaptive}, for a Jacobian
+ * `∂f/∂y` that is zero outside a known narrow band, keeping it in band storage.
+ *
+ * Systems from the method of lines on a 1D or 2D grid have such a Jacobian: `kl` and `ku`, the
+ * numbers of sub- and superdiagonals, are 1 on a 1D grid with a three-point stencil, and `m` on an
+ * `m x m` grid numbered row by row with a five-point stencil. The Jacobian, the iteration matrix
+ * and its LU factors are held in LAPACK band storage ({@link BandedMatrix}), so no `n x n` array is
+ * allocated: the memory is `O(n (kl + ku + 1))` instead of `O(n^2)`, each Newton iteration costs
+ * `O(n (kl + ku + 1))` instead of `O(n^2)`, and each factorization
+ * `O(n (kl + 1) (kl + ku + 1))` instead of `O(n^3)`. An analytic Jacobian is a
+ * {@link BandedJacobianFunction}; otherwise it is estimated with {@link jacobianForwardBanded},
+ * by perturbing columns that are `kl + ku + 1` apart together, which costs
+ * `min(kl + ku + 1, n) + 1` evaluations of `f` per refresh instead of `n + 1`. The steps are those
+ * of {@link trBdf2Adaptive} up to rounding, and so are the options, the events, the dense output
+ * and the result.
+ *
+ * **The band is a promise.** It is not verified. A function that depends on a state component
+ * outside the declared band makes the finite-difference Jacobian wrong without any error, and an
+ * analytic one cannot represent the entry. **Periodic boundary conditions** (a ring of cells, as in
+ * a periodic Brusselator) couple the first and the last cell and add entries in the corners of the
+ * Jacobian: such a Jacobian is not banded, and declaring a band for it gives wrong results, so use
+ * {@link trBdf2Adaptive} for it. The solver is never faster than the band allows: with
+ * `kl + ku >= n - 1` it still runs banded, on the full band, with no saving.
+ *
+ * @param f Derivative function `dy/dt = f(t, y)`. Must write its result into the supplied
+ * `dydt` buffer rather than allocating.
+ * @param t0 Starting time. Must be finite.
+ * @param tEnd Final integration time. Must be finite. May be less than `t0` to integrate
+ * backward.
+ * @param y0 Initial state at `t0`: a `Vector`, a plain `number[]` or a `Float64Array`. It must
+ * have at least one component, all of them finite, and is copied internally, so it is never
+ * mutated.
+ * @param options Tuning parameters including the bandwidths `kl` and `ku`; see
+ * {@link TrBdf2AdaptiveBandedOptions}.
+ * @returns An {@link OdeResult}, as for {@link trBdf2Adaptive}.
+ * @throws {RangeError} As for {@link trBdf2Adaptive}, and if `kl` or `ku` is not a non-negative
+ * integer. A Jacobian callback that writes outside the band also throws a `RangeError` (from
+ * `BandedMatrix.set`).
+ * @throws {TypeError} As for {@link trBdf2Adaptive}, and if `kl` or `ku` is not a number.
  *
  * @example
  * ```ts
  * import {
- *     trBdf2Adaptive,
+ *     trBdf2AdaptiveBanded,
  *     type BandedJacobianFunction,
  *     type DerivativeFunction,
  * } from 'numerics-js/ode';
@@ -495,7 +526,7 @@ export interface TrBdf2AdaptiveOptions extends OdeAdaptiveOptions {
  *     return J;
  * };
  * const x = Array.from({ length: n }, (_, i) => (i + 1) / (n + 1));
- * const result = trBdf2Adaptive(f, 0, 1, x.map((xi) => Math.sin(Math.PI * xi)), {
+ * const result = trBdf2AdaptiveBanded(f, 0, 1, x.map((xi) => Math.sin(Math.PI * xi)), {
  *     atol: 1e-8,
  *     rtol: 1e-6,
  *     kl: 1,
@@ -528,25 +559,47 @@ export interface TrBdf2AdaptiveOptions extends OdeAdaptiveOptions {
  * }
  * ```
  */
-export function trBdf2Adaptive(
+export function trBdf2AdaptiveBanded(
   f: DerivativeFunction,
   t0: number,
   tEnd: number,
   y0: VectorLike,
-  options: TrBdf2AdaptiveOptions = {}
+  options: TrBdf2AdaptiveBandedOptions
+): OdeResult {
+  return solveTrBdf2('trBdf2AdaptiveBanded', f, t0, tEnd, y0, options, true);
+}
+
+/**
+ * The solver behind {@link trBdf2Adaptive} and {@link trBdf2AdaptiveBanded}.
+ * @param who Name of the public function, for error messages.
+ * @param banded Whether `options` are {@link TrBdf2AdaptiveBandedOptions}: the Jacobian is then
+ * held in band storage.
+ */
+function solveTrBdf2(
+  who: string,
+  f: DerivativeFunction,
+  t0: number,
+  tEnd: number,
+  y0: VectorLike,
+  options: TrBdf2AdaptiveOptions | TrBdf2AdaptiveBandedOptions,
+  banded: boolean
 ): OdeResult {
   const control = resolveAdaptiveControl(options);
   const { atol, rtol, h0, hMax, hMin, maxSteps, safety, minScale, maxScale } = control;
   const { jac, events, denseOutput = false } = options;
-  const { kl: klOption, ku: kuOption } = options;
   // Owned copy: it becomes the working state, so the caller's data is never mutated.
   const y0v = Vector.asVector(y0, true);
   const dim = y0v.size;
-  validateAdaptiveOptions('trBdf2Adaptive', t0, tEnd, y0v, control);
-  if (events !== undefined) validateEvents(events, 'trBdf2Adaptive');
-  const banded = validateBandwidth(klOption, kuOption);
-  const kl = banded ? Math.min(klOption as number, dim - 1) : 0;
-  const ku = banded ? Math.min(kuOption as number, dim - 1) : 0;
+  validateAdaptiveOptions(who, t0, tEnd, y0v, control);
+  if (events !== undefined) validateEvents(events, who);
+  let kl = 0;
+  let ku = 0;
+  if (banded) {
+    const band = options as TrBdf2AdaptiveBandedOptions;
+    validateBandwidth(band.kl, band.ku, who);
+    kl = Math.min(band.kl, dim - 1);
+    ku = Math.min(band.ku, dim - 1);
+  }
 
   if (tEnd === t0) return emptyIntervalResult('trbdf2', t0, y0v, events, denseOutput);
 
@@ -789,7 +842,7 @@ export function trBdf2Adaptive(
   };
 
   const underflowMessage = (hNext: number, reason: string): string =>
-    `trBdf2Adaptive: step size underflowed below hMin (${hMin}) near t=${t}` +
+    `${who}: step size underflowed below hMin (${hMin}) near t=${t}` +
     (Number.isNaN(hNext) ? ' (step size became NaN)' : '') +
     `; ${reason}`;
 
@@ -797,10 +850,7 @@ export function trBdf2Adaptive(
   let steps = 0;
   while (t !== tEnd) {
     if (steps >= maxSteps) {
-      return makeResult(
-        false,
-        `trBdf2Adaptive: exceeded maxSteps (${maxSteps}) without reaching tEnd.`
-      );
+      return makeResult(false, `${who}: exceeded maxSteps (${maxSteps}) without reaching tEnd.`);
     }
     steps++;
 
@@ -944,26 +994,20 @@ export function trBdf2Adaptive(
 }
 
 /**
- * Validates the `kl` and `ku` options of {@link trBdf2Adaptive}.
- * @returns Whether banded mode is requested.
- * @throws {RangeError} If only one of them is given, or one is not a non-negative integer.
+ * Validates the `kl` and `ku` options of {@link trBdf2AdaptiveBanded}.
+ * @throws {RangeError} If one is not a non-negative integer.
  * @throws {TypeError} If one is not a number.
  */
-function validateBandwidth(kl: unknown, ku: unknown): boolean {
-  if (kl === undefined && ku === undefined) return false;
-  if (kl === undefined || ku === undefined) {
-    throw new RangeError('trBdf2Adaptive: kl and ku must be given together.');
-  }
+function validateBandwidth(kl: unknown, ku: unknown, who: string): void {
   for (const [name, value] of [
     ['kl', kl],
     ['ku', ku]
   ] as const) {
     if (typeof value !== 'number') {
-      throw new TypeError(`trBdf2Adaptive: ${name} must be a number, got ${typeName(value)}.`);
+      throw new TypeError(`${who}: ${name} must be a number, got ${typeName(value)}.`);
     }
     if (!Number.isInteger(value) || value < 0) {
-      throw new RangeError(`trBdf2Adaptive: ${name} must be a non-negative integer, got ${value}.`);
+      throw new RangeError(`${who}: ${name} must be a non-negative integer, got ${value}.`);
     }
   }
-  return true;
 }

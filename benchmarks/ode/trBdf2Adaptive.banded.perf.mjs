@@ -1,4 +1,4 @@
-// Timing check of the banded mode of `trBdf2Adaptive` on method-of-lines problems: the Fisher-KPP
+// Timing check of `trBdf2AdaptiveBanded` against `trBdf2Adaptive` on method-of-lines problems: the Fisher-KPP
 // reaction-diffusion equation u_t = d * Laplacian(u) + u * (1 - u) with zero-flux boundaries, on a
 // 1D grid (tridiagonal Jacobian, kl = ku = 1) and on a 2D grid (five-point stencil, kl = ku = m).
 //
@@ -19,7 +19,7 @@ const args = process.argv.slice(2);
 const skipDense = args.includes('--skip-dense');
 const dist = resolve(args.find((a) => !a.startsWith('--')) ?? 'dist');
 const { Vector } = await import(pathToFileURL(`${dist}/linalg.js`).href);
-const { trBdf2Adaptive } = await import(pathToFileURL(`${dist}/ode.js`).href);
+const { trBdf2Adaptive, trBdf2AdaptiveBanded } = await import(pathToFileURL(`${dist}/ode.js`).href);
 
 const DIFFUSION = 1e-4;
 const T_END = 30;
@@ -72,7 +72,8 @@ function fisherKpp(dim, m) {
 
 function run(label, problem, options) {
   const t0 = performance.now();
-  const r = trBdf2Adaptive(problem.f, 0, T_END, problem.y0, { rtol: 1e-4, atol: 1e-6, ...options });
+  const solve = options.kl === undefined ? trBdf2Adaptive : trBdf2AdaptiveBanded;
+  const r = solve(problem.f, 0, T_END, problem.y0, { rtol: 1e-4, atol: 1e-6, ...options });
   const s = ((performance.now() - t0) / 1000).toFixed(3).padStart(8);
   console.log(
     `  ${label.padEnd(26)} ${s} s  steps ${String(r.t.size - 1).padStart(4)}  ` +

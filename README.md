@@ -95,7 +95,7 @@ amplitude for +10 % (deg): 69.33
 ### PDEs by the method of lines
 
 Discretizing a PDE in space turns it into a large, stiff, banded system of ODEs. The grid
-operators of `numdiff` build the spatial operator in band storage, and `ode.trBdf2Adaptive`
+operators of `numdiff` build the spatial operator in band storage, and `ode.trBdf2AdaptiveBanded`
 takes its bandwidth through `kl` and `ku`, so the Jacobian, the Newton iteration and the linear
 solves all work on the band instead of an `n × n` matrix. The example solves the 1D heat equation
 `u_t = D u_xx` on `[0, 1]` with `u = 0` at both ends and compares it with the exact solution.
@@ -132,7 +132,7 @@ const jac: ode.BandedJacobianFunction = (_t, _y, J) => {
 };
 
 const u0 = Array.from({ length: m }, (_, i) => Math.sin(Math.PI * (i + 1) * h));
-const result = ode.trBdf2Adaptive(f, 0, 1, u0, { rtol: 1e-6, atol: 1e-8, kl: 1, ku: 1, jac });
+const result = ode.trBdf2AdaptiveBanded(f, 0, 1, u0, { rtol: 1e-6, atol: 1e-8, kl: 1, ku: 1, jac });
 
 // The exact solution is sin(πx) exp(-D π² t); compare at the midpoint at t = 1.
 const middle = result.y.get(result.y.rows - 1, (m - 1) / 2);

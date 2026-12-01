@@ -354,7 +354,7 @@ ode.rungeKuttaFixed('rk4', rhs, 0, h, [x, y], h);</code></pre>
           </p>
           <pre class="call"><code>import { ode } from 'numerics-js';
 // 24 × 24 cells × (u, v) = 1 152 stiff ODEs
-ode.trBdf2Adaptive(rhs, 0, dt, state, {
+ode.trBdf2AdaptiveBanded(rhs, 0, dt, state, {
   jac, kl: 48, ku: 48, // analytic banded Jacobian
   rtol: 1e-4,
 });

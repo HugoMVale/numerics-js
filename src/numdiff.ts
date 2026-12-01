@@ -18,7 +18,7 @@
  *   order and with a chosen accuracy.
  * - Use {@link derivativeGridBanded} for the same operator as a `BandedMatrix`, to apply it
  *   repeatedly or to pass it, with `kl` and `ku`, as the Jacobian of a linear method-of-lines
- *   system to `ode.trBdf2Adaptive`. Boundary conditions are imposed by the caller; see its
+ *   system to `ode.trBdf2AdaptiveBanded`. Boundary conditions are imposed by the caller; see its
  *   examples for the Dirichlet and Neumann cases.
  * - Use {@link weightsFornberg} for the raw stencil weights of a derivative of any order at any
  *   point on arbitrary distinct nodes, when the grid operators do not fit.
@@ -1277,7 +1277,7 @@ export function derivativeGrid(u: VectorLike, options: DerivativeGridOptions): V
  * each end. The matrix is not symmetric in general, not even for the second derivative on a
  * uniform grid, because of the end rows.
  *
- * The result can be passed to the banded Jacobian path of `ode.trBdf2Adaptive`: use
+ * The result can be passed to `ode.trBdf2AdaptiveBanded` as the banded Jacobian: use
  * `kl: D.kl` and `ku: D.ku`. For a dense matrix, use `D.toMatrix()`.
  *
  * **Boundary conditions** are the caller's job. The second example imposes Dirichlet values by
@@ -1328,7 +1328,7 @@ export function derivativeGrid(u: VectorLike, options: DerivativeGridOptions): V
  * import { Vector } from 'numerics-js/linalg';
  * import { derivativeGridBanded } from 'numerics-js/numdiff';
  * import {
- *     trBdf2Adaptive,
+ *     trBdf2AdaptiveBanded,
  *     type BandedJacobianFunction,
  *     type DerivativeFunction,
  * } from 'numerics-js/ode';
@@ -1361,7 +1361,7 @@ export function derivativeGrid(u: VectorLike, options: DerivativeGridOptions): V
  *     return J;
  * };
  * const y0 = Array.from({ length: m }, (_, i) => Math.sin(Math.PI * (i + 1) * h));
- * const result = trBdf2Adaptive(f, 0, 1, y0, { atol: 1e-8, rtol: 1e-6, kl: 1, ku: 1, jac });
+ * const result = trBdf2AdaptiveBanded(f, 0, 1, y0, { atol: 1e-8, rtol: 1e-6, kl: 1, ku: 1, jac });
  *
  * const decay = Math.exp(-nu * Math.PI ** 2);
  * let maxError = 0;
@@ -1382,7 +1382,7 @@ export function derivativeGrid(u: VectorLike, options: DerivativeGridOptions): V
  * import { BandedMatrix } from 'numerics-js/linalg';
  * import { derivativeGridBanded } from 'numerics-js/numdiff';
  * import {
- *     trBdf2Adaptive,
+ *     trBdf2AdaptiveBanded,
  *     type BandedJacobianFunction,
  *     type DerivativeFunction
  * } from 'numerics-js/ode';
@@ -1427,7 +1427,7 @@ export function derivativeGrid(u: VectorLike, options: DerivativeGridOptions): V
  *     return J;
  * };
  * const y0 = Array.from({ length: n }, (_, i) => Math.cos(Math.PI * i * h));
- * const result = trBdf2Adaptive(f, 0, 1, y0, { atol: 1e-8, rtol: 1e-6, kl, ku, jac });
+ * const result = trBdf2AdaptiveBanded(f, 0, 1, y0, { atol: 1e-8, rtol: 1e-6, kl, ku, jac });
  *
  * const decay = Math.exp(-nu * Math.PI ** 2);
  * let maxError = 0;

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Vector } from '../../src/linalg/Vector.js';
 import { BandedMatrix } from '../../src/linalg/BandedMatrix.js';
-import { trBdf2Adaptive } from '../../src/ode/trBdf2Adaptive.js';
+import { trBdf2Adaptive, trBdf2AdaptiveBanded } from '../../src/ode/trBdf2Adaptive.js';
 import type {
   BandedJacobianFunction,
   DerivativeFunction,
@@ -95,7 +95,7 @@ const maxRelDiff = (a: OdeResult, b: OdeResult): number => {
   return m;
 };
 
-describe('trBdf2Adaptive with a banded Jacobian', () => {
+describe('trBdf2AdaptiveBanded', () => {
   describe('agreement with the dense mode', () => {
     const cases = [
       { name: 'tridiagonal heat equation', f: heat, band: 1, banded: heatBanded, dense: heatDense },
@@ -114,7 +114,12 @@ describe('trBdf2Adaptive with a banded Jacobian', () => {
 
       it(`${name}, analytic Jacobian: same steps, counters and solution to roundoff`, () => {
         const d = trBdf2Adaptive(f, 0, 2, y0, { ...options, jac: dense });
-        const b = trBdf2Adaptive(f, 0, 2, y0, { ...options, jac: banded, kl: band, ku: band });
+        const b = trBdf2AdaptiveBanded(f, 0, 2, y0, {
+          ...options,
+          jac: banded,
+          kl: band,
+          ku: band
+        });
 
         expect(b.success).toBe(true);
         expect(sameSteps(b, d)).toBe(true);
@@ -126,7 +131,7 @@ describe('trBdf2Adaptive with a banded Jacobian', () => {
 
       it(`${name}, finite-difference Jacobian: same steps, fewer evaluations`, () => {
         const d = trBdf2Adaptive(f, 0, 2, y0, options);
-        const b = trBdf2Adaptive(f, 0, 2, y0, { ...options, kl: band, ku: band });
+        const b = trBdf2AdaptiveBanded(f, 0, 2, y0, { ...options, kl: band, ku: band });
 
         expect(b.success).toBe(true);
         expect(sameSteps(b, d)).toBe(true);
@@ -142,7 +147,7 @@ describe('trBdf2Adaptive with a banded Jacobian', () => {
 
   it('is accurate on the discrete heat equation, whose decay rate is known exactly', () => {
     const n = 100;
-    const result = trBdf2Adaptive(heat, 0, 0.05, mode(n), {
+    const result = trBdf2AdaptiveBanded(heat, 0, 0.05, mode(n), {
       atol: 1e-10,
       rtol: 1e-8,
       jac: heatBanded,
@@ -167,7 +172,7 @@ describe('trBdf2Adaptive with a banded Jacobian', () => {
         return heat(t, y, out);
       };
       const n = 30;
-      const result = trBdf2Adaptive(counted, 0, 1, mode(n), {
+      const result = trBdf2AdaptiveBanded(counted, 0, 1, mode(n), {
         h0: 0.1,
         hMax: 0.1,
         atol: 1e-6,
@@ -175,7 +180,7 @@ describe('trBdf2Adaptive with a banded Jacobian', () => {
         kl: 1,
         ku: 1
       });
-      const analytic = trBdf2Adaptive(heat, 0, 1, mode(n), {
+      const analytic = trBdf2AdaptiveBanded(heat, 0, 1, mode(n), {
         h0: 0.1,
         hMax: 0.1,
         atol: 1e-6,
@@ -198,7 +203,7 @@ describe('trBdf2Adaptive with a banded Jacobian', () => {
         jacCalls++;
         return heatBanded(t, y, J);
       };
-      const result = trBdf2Adaptive(heat, 0, 1, mode(20), { jac, kl: 1, ku: 1 });
+      const result = trBdf2AdaptiveBanded(heat, 0, 1, mode(20), { jac, kl: 1, ku: 1 });
       expect(result.success).toBe(true);
       expect(jacCalls).toBe(result.evaluationsJacobian);
     });
@@ -218,7 +223,7 @@ describe('trBdf2Adaptive with a banded Jacobian', () => {
         return heatBanded(t, y, J);
       };
       // Force several refreshes: a stiff nonlinear problem with a stale Jacobian.
-      const result = trBdf2Adaptive(heat, 0, 1, mode(8), { jac, kl: 1, ku: 100 });
+      const result = trBdf2AdaptiveBanded(heat, 0, 1, mode(8), { jac, kl: 1, ku: 100 });
       expect(result.success).toBe(true);
       expect(seen.length).toBeGreaterThanOrEqual(1);
       for (const s of seen) expect(s).toEqual({ kl: 1, ku: 7, n: 8, zero: true, isBanded: true });
@@ -229,14 +234,18 @@ describe('trBdf2Adaptive with a banded Jacobian', () => {
         heatBanded(t, y, J);
         return J.set(0, 5, 0);
       };
-      expect(() => trBdf2Adaptive(heat, 0, 1, mode(8), { jac: outside, kl: 1, ku: 1 })).toThrow(
-        /outside the band/
-      );
+      expect(() =>
+        trBdf2AdaptiveBanded(heat, 0, 1, mode(8), { jac: outside, kl: 1, ku: 1 })
+      ).toThrow(/outside the band/);
     });
 
     it('does not allocate any n x n array (a 20000-state problem would need 3.2 GB dense)', () => {
       const n = 20000;
-      const result = trBdf2Adaptive(heat, 0, 1e-3, mode(n), { jac: heatBanded, kl: 1, ku: 1 });
+      const result = trBdf2AdaptiveBanded(heat, 0, 1e-3, mode(n), {
+        jac: heatBanded,
+        kl: 1,
+        ku: 1
+      });
       expect(result.success).toBe(true);
       expect(result.y.cols).toBe(n);
     });
@@ -255,7 +264,12 @@ describe('trBdf2Adaptive with a banded Jacobian', () => {
         [2, 1],
         [50, 50]
       ]) {
-        const band = trBdf2Adaptive(heat, 0, 1, mode(n), { ...options, kl, ku, jac: heatBanded });
+        const band = trBdf2AdaptiveBanded(heat, 0, 1, mode(n), {
+          ...options,
+          kl,
+          ku,
+          jac: heatBanded
+        });
         expect(sameSteps(band, d)).toBe(true);
         expect(maxRelDiff(band, d)).toBeLessThan(1e-10);
         expect(band.decompositions).toBe(d.decompositions);
@@ -266,13 +280,13 @@ describe('trBdf2Adaptive with a banded Jacobian', () => {
       const n = 4;
       const options = { atol: 1e-9, rtol: 1e-6 };
       const d = trBdf2Adaptive(heat, 0, 1, mode(n), options);
-      const b = trBdf2Adaptive(heat, 0, 1, mode(n), { ...options, kl: 3, ku: 3 });
+      const b = trBdf2AdaptiveBanded(heat, 0, 1, mode(n), { ...options, kl: 3, ku: 3 });
       expect(b.evaluations).toBe(d.evaluations);
     });
 
     it('handles a single state component', () => {
       const f: DerivativeFunction = (_t, y, out) => out.set([-5 * y.data[0]]);
-      const result = trBdf2Adaptive(f, 0, 1, [1], {
+      const result = trBdf2AdaptiveBanded(f, 0, 1, [1], {
         atol: 1e-10,
         rtol: 1e-8,
         kl: 0,
@@ -294,7 +308,7 @@ describe('trBdf2Adaptive with a banded Jacobian', () => {
 
     it('locates the same events and ends at the same terminal event as the dense mode', () => {
       const d = trBdf2Adaptive(heat, 0, 5, mode(n), { ...options, events, jac: heatDense });
-      const b = trBdf2Adaptive(heat, 0, 5, mode(n), {
+      const b = trBdf2AdaptiveBanded(heat, 0, 5, mode(n), {
         ...options,
         events,
         jac: heatBanded,
@@ -316,7 +330,7 @@ describe('trBdf2Adaptive with a banded Jacobian', () => {
         denseOutput: true,
         jac: heatDense
       });
-      const b = trBdf2Adaptive(heat, 0, 0.02, mode(n), {
+      const b = trBdf2AdaptiveBanded(heat, 0, 0.02, mode(n), {
         ...options,
         denseOutput: true,
         kl: 1,
@@ -340,7 +354,7 @@ describe('trBdf2Adaptive with a banded Jacobian', () => {
         return out;
       };
       for (const useJac of [false, true]) {
-        const result = trBdf2Adaptive(f, 0, 1, [1, 1, 1], {
+        const result = trBdf2AdaptiveBanded(f, 0, 1, [1, 1, 1], {
           hMin: 1e-6,
           kl: 0,
           ku: 0,
@@ -358,7 +372,7 @@ describe('trBdf2Adaptive with a banded Jacobian', () => {
         J.data.fill(Number.NaN);
         return J;
       };
-      const result = trBdf2Adaptive(heat, 0, 1, mode(6), {
+      const result = trBdf2AdaptiveBanded(heat, 0, 1, mode(6), {
         jac: nanJac,
         kl: 1,
         ku: 1,
@@ -374,7 +388,7 @@ describe('trBdf2Adaptive with a banded Jacobian', () => {
         J.data.fill(Number.POSITIVE_INFINITY);
         return J;
       };
-      const result = trBdf2Adaptive(heat, 0, 1, mode(6), {
+      const result = trBdf2AdaptiveBanded(heat, 0, 1, mode(6), {
         jac: infJac,
         kl: 1,
         ku: 1,
@@ -394,7 +408,7 @@ describe('trBdf2Adaptive with a banded Jacobian', () => {
       expect(1 - c * lambda).toBe(0); // the precondition of this test
       const zero: DerivativeFunction = (_t, _y, out) => out.fill(0);
       const jac: BandedJacobianFunction = (_t, _y, J) => J.set(0, 0, lambda);
-      const result = trBdf2Adaptive(zero, 0, 1, [1, 1, 1], {
+      const result = trBdf2AdaptiveBanded(zero, 0, 1, [1, 1, 1], {
         h0: 0.25,
         hMax: 0.25,
         jac,
@@ -413,7 +427,7 @@ describe('trBdf2Adaptive with a banded Jacobian', () => {
         calls++;
         return calls > 1 ? heatBanded(t, y, J) : J; // the first call leaves J = 0
       };
-      const result = trBdf2Adaptive(heat, 0, 0.5, mode(10), {
+      const result = trBdf2AdaptiveBanded(heat, 0, 0.5, mode(10), {
         atol: 1e-8,
         rtol: 1e-5,
         h0: 0.02,
@@ -427,33 +441,85 @@ describe('trBdf2Adaptive with a banded Jacobian', () => {
     });
   });
 
+  describe('option types', () => {
+    const y0 = [1];
+    const f1: DerivativeFunction = (_t, y, d) => d.set(0, -y.get(0));
+
+    it('infers the parameters of an inline Jacobian callback', () => {
+      // `J` is a Matrix in the dense solver and a BandedMatrix in the banded one.
+      trBdf2Adaptive(f1, 0, 1, y0, { jac: (_t, _y, J) => J.set(0, 0, -1) });
+      trBdf2AdaptiveBanded(f1, 0, 1, y0, { kl: 0, ku: 0, jac: (_t, _y, J) => J.set(0, 0, -1) });
+    });
+
+    it('rejects a Jacobian callback or bandwidth for the wrong solver', () => {
+      const dense: JacobianFunction = (_t, _y, J) => J;
+      const banded: BandedJacobianFunction = (_t, _y, J) => J;
+      // These calls are invalid: they are checked by the compiler and never run.
+      const run = false as boolean;
+      if (run) {
+        // @ts-expect-error the dense solver takes a dense callback
+        trBdf2Adaptive(f1, 0, 1, y0, { jac: banded });
+        // @ts-expect-error the banded solver takes a banded callback
+        trBdf2AdaptiveBanded(f1, 0, 1, y0, { kl: 0, ku: 0, jac: dense });
+        // @ts-expect-error the bandwidths are required
+        trBdf2AdaptiveBanded(f1, 0, 1, y0, { jac: banded });
+        // @ts-expect-error `ku` is required
+        trBdf2AdaptiveBanded(f1, 0, 1, y0, { kl: 0 });
+        // @ts-expect-error `kl` and `ku` are not options of the dense solver
+        trBdf2Adaptive(f1, 0, 1, y0, { kl: 0, ku: 0 });
+      }
+    });
+  });
+
   describe('validation', () => {
     const y0 = [1, 2, 3];
-    it('requires kl and ku together', () => {
-      expect(() => trBdf2Adaptive(heat, 0, 1, y0, { kl: 1 })).toThrow(
-        /kl and ku must be given together\./
+
+    it('rejects kl and ku in the dense solver', () => {
+      // @ts-expect-error not an option of the dense solver
+      expect(() => trBdf2Adaptive(heat, 0, 1, y0, { kl: 1, ku: 1 })).toThrow(
+        /trBdf2Adaptive: kl and ku are options of trBdf2AdaptiveBanded\./
       );
-      expect(() => trBdf2Adaptive(heat, 0, 1, y0, { ku: 1 })).toThrow(RangeError);
+    });
+
+    it('requires kl and ku', () => {
+      // @ts-expect-error `ku` is missing
+      expect(() => trBdf2AdaptiveBanded(heat, 0, 1, y0, { kl: 1 })).toThrow(
+        /trBdf2AdaptiveBanded: ku must be a number, got undefined\./
+      );
+      // @ts-expect-error `kl` is missing
+      expect(() => trBdf2AdaptiveBanded(heat, 0, 1, y0, { ku: 1 })).toThrow(TypeError);
     });
 
     it('rejects a bandwidth that is not a non-negative integer', () => {
-      expect(() => trBdf2Adaptive(heat, 0, 1, y0, { kl: -1, ku: 1 })).toThrow(RangeError);
-      expect(() => trBdf2Adaptive(heat, 0, 1, y0, { kl: 1, ku: 1.5 })).toThrow(
+      expect(() => trBdf2AdaptiveBanded(heat, 0, 1, y0, { kl: -1, ku: 1 })).toThrow(RangeError);
+      expect(() => trBdf2AdaptiveBanded(heat, 0, 1, y0, { kl: 1, ku: 1.5 })).toThrow(
         /ku must be a non-negative integer, got 1\.5\./
       );
-      expect(() => trBdf2Adaptive(heat, 0, 1, y0, { kl: Number.NaN, ku: 1 })).toThrow(RangeError);
-      expect(() => trBdf2Adaptive(heat, 0, 1, y0, { kl: 1, ku: Infinity })).toThrow(RangeError);
+      expect(() => trBdf2AdaptiveBanded(heat, 0, 1, y0, { kl: Number.NaN, ku: 1 })).toThrow(
+        RangeError
+      );
+      expect(() => trBdf2AdaptiveBanded(heat, 0, 1, y0, { kl: 1, ku: Infinity })).toThrow(
+        RangeError
+      );
     });
 
     it('rejects a bandwidth that is not a number', () => {
-      expect(() => trBdf2Adaptive(heat, 0, 1, y0, { kl: '1' as never, ku: 1 })).toThrow(
+      expect(() => trBdf2AdaptiveBanded(heat, 0, 1, y0, { kl: '1' as never, ku: 1 })).toThrow(
         /kl must be a number, got string\./
       );
-      expect(() => trBdf2Adaptive(heat, 0, 1, y0, { kl: 1, ku: null as never })).toThrow(TypeError);
+      expect(() => trBdf2AdaptiveBanded(heat, 0, 1, y0, { kl: 1, ku: null as never })).toThrow(
+        TypeError
+      );
     });
 
     it('validates the band even when tEnd === t0', () => {
-      expect(() => trBdf2Adaptive(heat, 0, 0, y0, { kl: 1 })).toThrow(RangeError);
+      expect(() => trBdf2AdaptiveBanded(heat, 0, 0, y0, { kl: -1, ku: 1 })).toThrow(RangeError);
+    });
+
+    it('names the banded solver in its messages', () => {
+      const r = trBdf2AdaptiveBanded(heat, 0, 1, y0, { kl: 1, ku: 1, maxSteps: 2 });
+      expect(r.success).toBe(false);
+      expect(r.message).toMatch(/^trBdf2AdaptiveBanded: exceeded maxSteps/);
     });
   });
 });

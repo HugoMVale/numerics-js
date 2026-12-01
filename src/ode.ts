@@ -10,17 +10,19 @@
  *   automatic step-size and error control.
  * - Use {@link trBdf2Adaptive} for stiff problems at moderate tolerances. It is second-order
  *   accurate and L-stable, and offers the same automatic step-size and error control.
- *   For method-of-lines systems whose Jacobian is banded (1D and 2D grids), pass the numbers of
- *   sub- and superdiagonals as the `kl` and `ku` options: the Jacobian and the Newton iteration
- *   then use band storage, in `O(n (kl + ku))` memory and time instead of `O(n^2)`. The Jacobian
- *   is then either differenced (`min(kl + ku + 1, n)` evaluations of the function) or supplied as
- *   a {@link BandedJacobianFunction}. The grid operators `derivativeGrid` and
- *   `derivativeGridBanded` of the `numdiff` module build the spatial part of such systems.
+ * - Use {@link trBdf2AdaptiveBanded} instead for method-of-lines systems whose Jacobian is banded
+ *   (1D and 2D grids). It takes the numbers of sub- and superdiagonals, `kl` and `ku`, and keeps
+ *   the Jacobian and the Newton iteration in band storage, in `O(n (kl + ku + 1))` memory and
+ *   per-iteration time instead of `O(n^2)`. The Jacobian is either differenced
+ *   (`min(kl + ku + 1, n)` evaluations of the function) or supplied as a
+ *   {@link BandedJacobianFunction}. The grid operators `derivativeGrid` and `derivativeGridBanded`
+ *   of the `numdiff` module build the spatial part of such systems.
  * - Use {@link rungeKuttaFixed} when the time grid is prescribed or a fixed step size is required.
  * - Use {@link createVelocityVerlet} for second-order mechanical systems, especially long-running
  *   conservative simulations.
  *
- * The adaptive solvers, {@link rungeKuttaAdaptive} and {@link trBdf2Adaptive}, also offer:
+ * The adaptive solvers, {@link rungeKuttaAdaptive}, {@link trBdf2Adaptive} and
+ * {@link trBdf2AdaptiveBanded}, also offer:
  *
  * - Event location: their `events` option locates zero crossings of user-defined functions along
  *   the solution, and optionally stops the integration at them; see {@link OdeEvent}.
@@ -39,8 +41,8 @@ export type { RungeKuttaFixedOptions } from './ode/rungeKuttaFixed.js';
 export { rungeKuttaAdaptive } from './ode/rungeKuttaAdaptive.js';
 export type { RungeKuttaAdaptiveOptions } from './ode/rungeKuttaAdaptive.js';
 
-export { trBdf2Adaptive } from './ode/trBdf2Adaptive.js';
-export type { TrBdf2AdaptiveOptions } from './ode/trBdf2Adaptive.js';
+export { trBdf2Adaptive, trBdf2AdaptiveBanded } from './ode/trBdf2Adaptive.js';
+export type { TrBdf2AdaptiveOptions, TrBdf2AdaptiveBandedOptions } from './ode/trBdf2Adaptive.js';
 
 export { wrapAllocatingDerivative } from './ode/adapters.js';
 

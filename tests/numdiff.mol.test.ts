@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BandedMatrix } from '../src/linalg/BandedMatrix.js';
 import { Vector } from '../src/linalg/Vector.js';
 import { derivativeGridBanded } from '../src/numdiff.js';
-import { trBdf2Adaptive } from '../src/ode/trBdf2Adaptive.js';
+import { trBdf2Adaptive, trBdf2AdaptiveBanded } from '../src/ode/trBdf2Adaptive.js';
 import type {
   BandedJacobianFunction,
   DerivativeFunction,
@@ -95,7 +95,7 @@ describe('method of lines with derivativeGridBanded and trBdf2Adaptive', () => {
       return J;
     };
     const y0 = Array.from({ length: m }, (_, i) => Math.sin(Math.PI * (i + 1) * h));
-    const r = trBdf2Adaptive(f, 0, 1, y0, { atol: 1e-8, rtol: 1e-6, kl: 1, ku: 1, jac });
+    const r = trBdf2AdaptiveBanded(f, 0, 1, y0, { atol: 1e-8, rtol: 1e-6, kl: 1, ku: 1, jac });
     expect(r.success).toBe(true);
     const decay = Math.exp(-nu * Math.PI ** 2);
     const y = lastRow(r);
@@ -118,7 +118,7 @@ describe('method of lines with derivativeGridBanded and trBdf2Adaptive', () => {
         expect([prob.D.kl, prob.D.ku]).toEqual([accuracy + 1, accuracy + 1]);
       });
 
-      const analytic = trBdf2Adaptive(prob.f, 0, 30, prob.y0, {
+      const analytic = trBdf2AdaptiveBanded(prob.f, 0, 30, prob.y0, {
         ...opts,
         kl: prob.kl,
         ku: prob.ku,
@@ -141,7 +141,11 @@ describe('method of lines with derivativeGridBanded and trBdf2Adaptive', () => {
       });
 
       it('agrees with the finite-difference banded Jacobian of the same band', () => {
-        const fd = trBdf2Adaptive(prob.f, 0, 30, prob.y0, { ...opts, kl: prob.kl, ku: prob.ku });
+        const fd = trBdf2AdaptiveBanded(prob.f, 0, 30, prob.y0, {
+          ...opts,
+          kl: prob.kl,
+          ku: prob.ku
+        });
         const a = lastRow(analytic);
         const b = lastRow(fd);
         for (let i = 0; i < a.length; i++) expect(Math.abs(a[i] - b[i])).toBeLessThan(1e-8);
@@ -152,7 +156,12 @@ describe('method of lines with derivativeGridBanded and trBdf2Adaptive', () => {
       it('a declared band that is too narrow is caught by BandedMatrix.set', () => {
         const narrow = Math.max(prob.kl - 1, 0);
         expect(() =>
-          trBdf2Adaptive(prob.f, 0, 1, prob.y0, { ...opts, kl: narrow, ku: narrow, jac: prob.jac })
+          trBdf2AdaptiveBanded(prob.f, 0, 1, prob.y0, {
+            ...opts,
+            kl: narrow,
+            ku: narrow,
+            jac: prob.jac
+          })
         ).toThrow(RangeError);
       });
     });
@@ -200,7 +209,7 @@ describe('Neumann boundary conditions for the 1D heat equation (recipe of deriva
       return J;
     };
     const y0 = Array.from({ length: n }, (_, i) => Math.cos(Math.PI * i * h));
-    const r = trBdf2Adaptive(f, 0, 1, y0, { atol: 1e-8, rtol: 1e-6, kl: 1, ku: 1, jac });
+    const r = trBdf2AdaptiveBanded(f, 0, 1, y0, { atol: 1e-8, rtol: 1e-6, kl: 1, ku: 1, jac });
     expect(r.success).toBe(true);
     const decay = Math.exp(-nu * Math.PI ** 2);
     const y = lastRow(r);

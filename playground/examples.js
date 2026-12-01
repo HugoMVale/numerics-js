@@ -124,7 +124,7 @@ const u0 = new linalg.Vector(n);
 for (let i = 0; i < n; i++) u0.data[i] = shape(Math.floor(i / m), i % m);
 
 const t0 = performance.now();
-const result = ode.trBdf2Adaptive(f, 0, 1, u0, { atol: 1e-8, rtol: 1e-6, kl: m, ku: m, jac });
+const result = ode.trBdf2AdaptiveBanded(f, 0, 1, u0, { atol: 1e-8, rtol: 1e-6, kl: m, ku: m, jac });
 const ms = performance.now() - t0;
 
 // The exact solution keeps its shape and decays like exp(-2 π² 0.01 t).
@@ -174,7 +174,7 @@ const jac: ode.BandedJacobianFunction = (_t, _y, J) => {
 };
 
 const u0 = Array.from({ length: m }, (_, i) => Math.sin(Math.PI * (i + 1) * h));
-const result = ode.trBdf2Adaptive(f, 0, 1, u0, { rtol: 1e-6, atol: 1e-8, kl: 1, ku: 1, jac });
+const result = ode.trBdf2AdaptiveBanded(f, 0, 1, u0, { rtol: 1e-6, atol: 1e-8, kl: 1, ku: 1, jac });
 
 // The exact solution is sin(πx) exp(-D π² t); compare at the midpoint at t = 1.
 const middle = result.y.get(result.y.rows - 1, (m - 1) / 2);
