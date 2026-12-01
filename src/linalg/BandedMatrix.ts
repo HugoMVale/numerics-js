@@ -92,7 +92,7 @@ function allocate(length: number, who: string): Float64Array {
  * Entries outside the band are structurally zero: `get` returns `0` for them, `set` rejects them,
  * and the arithmetic never reads them (so, unlike a dense product, `0 * Infinity` does not
  * produce `NaN` for them). The unused corners of `data` (positions that would be outside the
- * matrix) are always `0`.
+ * matrix) are not part of the matrix: every operation ignores them, whatever they hold.
  *
  * **Errors.** As for `Matrix`: `RangeError` for bad values (shapes, sizes, indices, an entry
  * outside the band, an infinite entry), `TypeError` for wrong types, plain `Error` for a singular
@@ -130,7 +130,7 @@ export class BandedMatrix {
   /**
    * The band, column-major with `ldab = kl + ku + 1` rows: element `(i, j)` of the matrix is
    * `data[ku + i - j + j * ldab]`. Writing to it changes the matrix; entries at positions that are
-   * outside the matrix (the unused corners) must stay `0`.
+   * outside the matrix (the unused corners) are never read, and writing to them has no effect.
    */
   readonly data: Float64Array;
 
@@ -434,24 +434,32 @@ export class BandedMatrix {
     const dec = prepareLU(this, out, 'lu');
     const { ab, ipiv } = dec;
 
-    // One pass: scan for non-finite entries and find the largest magnitude.
+    // One pass over the entries that belong to the matrix (the unused corners of `data` are never
+    // read): copy the band `kl` rows down, leaving the first `kl` rows of each column for fill-in,
+    // scan for non-finite entries and find the largest magnitude.
+    ab.fill(0);
     let max = 0;
     let nan = false;
-    for (let k = 0; k < data.length; k++) {
-      const v = data[k];
-      // `v - v` is 0 for every finite v and NaN for NaN and ±Infinity.
-      if (v - v !== 0) {
-        if (v === v) {
-          const j = Math.floor(k / ldab);
-          const i = k - j * ldab - ku + j;
-          throw new RangeError(
-            `BandedMatrix.lu: matrix contains an infinite entry at (${i}, ${j}), got ${v}.`
-          );
+    for (let j = 0; j < n; j++) {
+      const r0 = ku > j ? ku - j : 0;
+      const r1 = ku + n - 1 - j < ldab - 1 ? ku + n - 1 - j : ldab - 1;
+      const src = j * ldab;
+      const dst = j * ldlu + kl;
+      for (let r = r0; r <= r1; r++) {
+        const v = data[src + r];
+        // `v - v` is 0 for every finite v and NaN for NaN and ±Infinity.
+        if (v - v !== 0) {
+          if (v === v) {
+            throw new RangeError(
+              `BandedMatrix.lu: matrix contains an infinite entry at (${r - ku + j}, ${j}), got ${v}.`
+            );
+          }
+          nan = true;
+        } else {
+          const a = v < 0 ? -v : v;
+          if (a > max) max = a;
         }
-        nan = true;
-      } else {
-        const a = v < 0 ? -v : v;
-        if (a > max) max = a;
+        ab[dst + r] = v;
       }
     }
     if (nan) {
@@ -461,18 +469,11 @@ export class BandedMatrix {
       return dec;
     }
 
-    const sigma = safeScale(data, max);
+    // `ab` holds only matrix entries and zeros, so the scale is that of the matrix itself.
+    const sigma = safeScale(ab, max);
     dec.scale = sigma;
-    // Copy the band `kl` rows down, leaving the first `kl` rows of each column for fill-in.
-    ab.fill(0);
-    for (let j = 0; j < n; j++) {
-      const src = j * ldab;
-      const dst = j * ldlu + kl;
-      if (sigma === 1) {
-        for (let r = 0; r < ldab; r++) ab[dst + r] = data[src + r];
-      } else {
-        for (let r = 0; r < ldab; r++) ab[dst + r] = data[src + r] / sigma;
-      }
+    if (sigma !== 1) {
+      for (let k = 0; k < ab.length; k++) ab[k] /= sigma;
     }
 
     // Unblocked elimination of `dgbtf2`. Column `j` of `ab` holds A(i, j) at `kv + i - j`.

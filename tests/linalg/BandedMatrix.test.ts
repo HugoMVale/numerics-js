@@ -450,6 +450,60 @@ describe('BandedMatrix non-finite and scaling policy', () => {
   });
 });
 
+describe('BandedMatrix unused storage', () => {
+  /** Indices into `data` of the positions that lie outside the matrix. */
+  function unusedCorners(A: BandedMatrix): number[] {
+    const idx: number[] = [];
+    for (let j = 0; j < A.n; j++) {
+      for (let r = 0; r < A.ldab; r++) {
+        const i = r - A.ku + j;
+        if (i < 0 || i >= A.n) idx.push(j * A.ldab + r);
+      }
+    }
+    return idx;
+  }
+
+  function secondDifference(n: number, kl: number, ku: number): BandedMatrix {
+    const A = new BandedMatrix(n, kl, ku);
+    for (let i = 0; i < n; i++) {
+      A.set(i, i, 4);
+      if (i > 0 && kl > 0) A.set(i, i - 1, -1);
+      if (i < n - 1 && ku > 0) A.set(i, i + 1, -1);
+    }
+    return A;
+  }
+
+  it.each([
+    [5, 1, 1],
+    [5, 2, 1],
+    [5, 0, 2],
+    [5, 2, 0],
+    [4, 3, 3]
+  ])('ignores poisoned corners in get, mulVec, lu and solve (n=%i, kl=%i, ku=%i)', (n, kl, ku) => {
+    const clean = secondDifference(n, kl, ku);
+    const b = Array.from({ length: n }, (_, i) => i + 1);
+    const expected = clean.solve(b);
+    const expectedProduct = clean.mulVec(b);
+    const expectedLU = clean.lu();
+    for (const poison of [NaN, Infinity, -Infinity, 1e300, 1e-300]) {
+      const A = secondDifference(n, kl, ku);
+      for (const k of unusedCorners(A)) A.data[k] = poison;
+      expect(A.get(0, 0)).toBe(4);
+      expect(Array.from(A.mulVec(b).data)).toEqual(Array.from(expectedProduct.data));
+      const dec = A.lu();
+      expect(dec.scale).toBe(expectedLU.scale);
+      expect(Array.from(dec.ab)).toEqual(Array.from(expectedLU.ab));
+      expect(Array.from(A.solve(b).data)).toEqual(Array.from(expected.data));
+    }
+  });
+
+  it('does not let a finite corner entry change the scaling decision', () => {
+    const A = secondDifference(4, 1, 1);
+    A.data[0] = 1e300; // top-left corner, outside the matrix
+    expect(A.lu().scale).toBe(1);
+  });
+});
+
 describe('BandedMatrix allocation behavior', () => {
   const rnd = rng(123);
   const A = randomBanded(40, 3, 2, rnd);
