@@ -36,9 +36,10 @@ export interface TridiagonalLU {
 /**
  * Factors the tridiagonal matrix with subdiagonal `dl`, diagonal `d` and superdiagonal `du`
  * (lengths `n - 1`, `n`, `n - 1`) in place, with partial pivoting as `dgttrf` does: the three
- * arrays are overwritten and become part of the returned factorization. No validation, no scaling
- * and no scan for non-finite entries: this is the allocation-free kernel behind
- * `tridiagonalLU()`, and what the cubic splines use directly.
+ * arrays are overwritten and become part of the returned factorization; only the two additional
+ * factor arrays (`du2` and the pivot indices) are allocated. No validation, no scaling and no scan
+ * for non-finite entries: this is the in-place kernel behind `tridiagonalLU()`, and what the
+ * cubic splines use directly.
  *
  * Plain Thomas elimination is not enough for cubic-spline systems: the not-a-knot boundary rows
  * are not diagonally dominant, so pivoting is needed for backward stability.

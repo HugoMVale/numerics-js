@@ -85,8 +85,8 @@ function allocate(length: number, who: string): Float64Array {
  * storage of LAPACK (and of SciPy's `solve_banded`): `ab[ku + i - j][j] = A[i][j]` for
  * `max(0, j - ku) <= i <= min(n - 1, j + kl)`, in a flat column-major `Float64Array` `data` with
  * `ldab = kl + ku + 1` rows, so that element `(i, j)` lives at `data[ku + i - j + j * ldab]`.
- * Memory and the cost of a matrix-vector product are `O(n * (kl + ku))`; the factorization of
- * `lu()` costs `O(n * kl * (kl + ku))` and each solve `O(n * (kl + ku))`, which makes systems from
+ * Memory and the cost of a matrix-vector product are `O(n * (kl + ku + 1))`; the factorization of
+ * `lu()` costs `O(n * (kl + 1) * (kl + ku + 1))` and each solve `O(n * (kl + ku + 1))`, which makes systems from
  * finite-difference or finite-element grids tractable where a dense `Matrix` is not.
  *
  * Entries outside the band are structurally zero: `get` returns `0` for them, `set` rejects them,
@@ -329,7 +329,7 @@ export class BandedMatrix {
   }
 
   /**
-   * Computes the matrix-vector product `A * v` in `O(n * (kl + ku))`. Only the entries inside the
+   * Computes the matrix-vector product `A * v` in `O(n * (kl + ku + 1))`. Only the entries inside the
    * band are read.
    * @param v The vector (a `Vector` or array-like of numbers), of length `n`.
    * @param out Optional vector of length `n` that receives the product, avoiding an allocation. It
@@ -386,8 +386,8 @@ export class BandedMatrix {
   /**
    * LU factorization with partial pivoting of this matrix, with the semantics of LAPACK
    * `dgbtrf`/`dgbtf2`: `P * A = L * U`, where the row interchanges widen the band of `U` to
-   * `kl + ku` superdiagonals. It costs `O(n * kl * (kl + ku))` and the result can be reused for
-   * any number of right-hand sides with `BandedMatrix.solveLU()`, each costing `O(n * (kl + ku))`.
+   * `kl + ku` superdiagonals. It costs `O(n * (kl + 1) * (kl + ku + 1))` and the result can be reused for
+   * any number of right-hand sides with `BandedMatrix.solveLU()`, each costing `O(n * (kl + ku + 1))`.
    *
    * A pivot counts as missing only if it is exactly `0` (the LAPACK convention): a nearly
    * singular matrix returns finite, possibly inaccurate factors. A finite matrix is never reported
@@ -524,7 +524,7 @@ export class BandedMatrix {
   /**
    * Solves `A * x = b` for `x`, given the LU factorization of `A` from `lu()`: applies the row
    * interchanges and the multipliers of `L`, then back substitution with `U` (the `dgbtrs`
-   * semantics). Costs `O(n * (kl + ku))`; if you need to solve against the same matrix with
+   * semantics). Costs `O(n * (kl + ku + 1))`; if you need to solve against the same matrix with
    * several right-hand sides, call `lu()` once and reuse this instead of refactoring each time.
    *
    * Neither `decomposition` nor `b` is modified. A zero on the diagonal of `U` throws `Error`.

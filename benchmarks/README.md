@@ -72,7 +72,7 @@ FILTER='lu|solve' ROUNDS=40 node benchmarks/linalg/perf.mjs dist
 ```
 
 `linalg/banded.perf.mjs` checks the scaling of `BandedMatrix.lu()` and `solveLU()` with `n` and the
-bandwidths (`O(n * kl * (kl + ku))` and `O(n * (kl + ku))`) and compares the banded solve with the
+bandwidths (`O(n * (kl + 1) * (kl + ku + 1))` and `O(n * (kl + ku + 1))`) and compares the banded solve with the
 dense `Matrix.solve` on method-of-lines matrices. `node benchmarks/linalg/banded.perf.mjs dist --check`
 exits with status 1 if a fitted slope is out of range.
 
