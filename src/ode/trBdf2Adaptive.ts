@@ -454,7 +454,10 @@ export function trBdf2Adaptive(
   if (kl !== undefined || ku !== undefined) {
     throw new RangeError('trBdf2Adaptive: kl and ku are options of trBdf2AdaptiveBanded.');
   }
-  return solveTrBdf2('trBdf2Adaptive', f, t0, tEnd, y0, options, false);
+  const { jac } = options;
+  return solveTrBdf2('trBdf2Adaptive', f, t0, tEnd, y0, options, (dim) => {
+    return (fc, fStage) => new DenseIterationMatrix(dim, jac, fc, fStage);
+  });
 }
 
 /**
@@ -570,14 +573,274 @@ export function trBdf2AdaptiveBanded(
   options: TrBdf2AdaptiveBandedOptions
 ): OdeResult {
   checkOptionsObject(options, 'trBdf2AdaptiveBanded', ' with kl and ku');
-  return solveTrBdf2('trBdf2AdaptiveBanded', f, t0, tEnd, y0, options, true);
+  const { jac } = options;
+  return solveTrBdf2('trBdf2AdaptiveBanded', f, t0, tEnd, y0, options, (dim) => {
+    checkBandwidth(options.kl, 'kl', 'trBdf2AdaptiveBanded');
+    checkBandwidth(options.ku, 'ku', 'trBdf2AdaptiveBanded');
+    const kl = Math.min(options.kl, dim - 1);
+    const ku = Math.min(options.ku, dim - 1);
+    return (fc, fStage) => new BandedIterationMatrix(dim, kl, ku, jac, fc, fStage);
+  });
+}
+
+/**
+ * The Newton iteration matrix `I - c J` of the implicit stages, with `c = D h`: the Jacobian `J`,
+ * the matrix and its LU factorization, in one storage format. All the state that depends on the
+ * format is here; when to refresh or refactor is decided by {@link solveTrBdf2}.
+ * @internal
+ */
+abstract class IterationMatrix {
+  /**
+   * Evaluates the Jacobian at `(t, y)`, analytically or by forward finite differences, and stores
+   * it. The current factorization is left untouched, but no longer matches the Jacobian.
+   * @param t Time.
+   * @param y State. Not mutated.
+   */
+  abstract refreshJacobian(t: number, y: Vector): void;
+
+  /**
+   * Builds `I - c J` from the stored Jacobian and factors it, reusing the storage of the previous
+   * factorization.
+   * @param c Factor of the Jacobian.
+   * @returns `false` if the matrix is exactly singular or is not a finite number, which leaves the
+   * factorization unusable.
+   */
+  factorize(c: number): boolean {
+    // The scan for NaN is needed because `lu` propagates it instead of failing.
+    if (!this.assemble(c)) return false;
+    try {
+      this.decompose();
+    } catch {
+      // Deliberately any error: a singular iteration matrix (`Error`) and one with an infinite
+      // entry (`RangeError`) both mean that this step size is unusable, so the step is retried
+      // with a smaller one.
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Solves `(I - c J) x = b` with the factorization of the last successful {@link factorize}.
+   * @param b Right-hand side. Not mutated.
+   * @param out Receives the solution; must not be `b`.
+   * @returns `out`.
+   */
+  abstract solve(b: Vector, out: Vector): Vector;
+
+  /**
+   * Writes `I - c J` into the matrix storage.
+   * @param c Factor of the Jacobian.
+   * @returns `false` if an entry is NaN, or if no Jacobian has been evaluated yet.
+   */
+  protected abstract assemble(c: number): boolean;
+
+  /**
+   * Factors the assembled matrix.
+   * @throws {Error} If it is singular.
+   * @throws {RangeError} If it has an infinite entry.
+   */
+  protected abstract decompose(): void;
+}
+
+/**
+ * {@link IterationMatrix} in dense storage.
+ * @internal
+ */
+class DenseIterationMatrix extends IterationMatrix {
+  private readonly dim: number;
+  private readonly jac: JacobianFunction | undefined;
+  private readonly f: DerivativeFunction;
+  private readonly fStage: Vector;
+  private readonly fJac: Vector; // fresh f(t, y) for finite-difference Jacobians
+  private readonly jacBuffer: Matrix | null; // buffer of an analytic Jacobian
+  private jacobian: Matrix | null = null;
+  // `U` holds I - c J until `lu` factors it in place.
+  private readonly lu: LUDecomposition;
+
+  /**
+   * @param dim Number of state components.
+   * @param jac Analytic Jacobian, or `undefined` for finite differences.
+   * @param f Derivative function, which counts its own calls.
+   * @param fStage Work vector of size `dim` for the perturbed evaluations; overwritten.
+   */
+  constructor(
+    dim: number,
+    jac: JacobianFunction | undefined,
+    f: DerivativeFunction,
+    fStage: Vector
+  ) {
+    super();
+    this.dim = dim;
+    this.jac = jac;
+    this.f = f;
+    this.fStage = fStage;
+    this.fJac = new Vector(dim);
+    this.lu = {
+      L: new Matrix(dim, dim),
+      U: new Matrix(dim, dim),
+      perm: new Array<number>(dim),
+      sign: 1
+    };
+    this.jacBuffer = jac !== undefined ? new Matrix(dim, dim) : null;
+  }
+
+  refreshJacobian(t: number, y: Vector): void {
+    // Local names, so that the callback is not called with this object as `this`.
+    const { jac, jacBuffer, f, fStage, fJac } = this;
+    if (jacBuffer !== null && jac !== undefined) {
+      jacBuffer.fill(0);
+      jac(t, y, jacBuffer);
+      this.jacobian = jacBuffer;
+    } else {
+      // The carried-over first-stage derivative is not accurate enough to be differenced,
+      // so a fresh f(t_n, y_n) is evaluated.
+      f(t, y, fJac);
+      this.jacobian = jacobianForward((x) => f(t, x, fStage), y, { fx: fJac });
+    }
+  }
+
+  protected assemble(c: number): boolean {
+    if (this.jacobian === null) return false;
+    const n = this.dim;
+    const md = this.lu.U.data;
+    const jd = this.jacobian.data;
+    let hasNaN = false;
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < n; j++) {
+        const v = (i === j ? 1 : 0) - c * jd[i * n + j];
+        md[i * n + j] = v;
+        if (v !== v) hasNaN = true;
+      }
+    }
+    return !hasNaN;
+  }
+
+  protected decompose(): void {
+    this.lu.U.lu(this.lu);
+  }
+
+  solve(b: Vector, out: Vector): Vector {
+    return Matrix.solveLU(this.lu, b, out);
+  }
+}
+
+/**
+ * {@link IterationMatrix} in band storage: no `n x n` array is allocated.
+ * @internal
+ */
+class BandedIterationMatrix extends IterationMatrix {
+  private readonly dim: number;
+  private readonly kl: number;
+  private readonly ku: number;
+  private readonly jac: BandedJacobianFunction | undefined;
+  private readonly f: DerivativeFunction;
+  private readonly fStage: Vector;
+  private readonly fJac: Vector; // fresh f(t, y) for finite-difference Jacobians
+  private readonly jacBuffer: BandedMatrix | null; // buffer of an analytic Jacobian
+  private jacobian: BandedMatrix | null = null;
+  private readonly matrix: BandedMatrix; // I - c J
+  private readonly lu: BandedLUDecomposition;
+
+  /**
+   * @param dim Number of state components.
+   * @param kl Number of subdiagonals, at most `dim - 1`.
+   * @param ku Number of superdiagonals, at most `dim - 1`.
+   * @param jac Analytic Jacobian, or `undefined` for finite differences.
+   * @param f Derivative function, which counts its own calls.
+   * @param fStage Work vector of size `dim` for the perturbed evaluations; overwritten.
+   * @throws {RangeError} If the band storage is too large to allocate.
+   */
+  constructor(
+    dim: number,
+    kl: number,
+    ku: number,
+    jac: BandedJacobianFunction | undefined,
+    f: DerivativeFunction,
+    fStage: Vector
+  ) {
+    super();
+    this.dim = dim;
+    this.kl = kl;
+    this.ku = ku;
+    this.jac = jac;
+    this.f = f;
+    this.fStage = fStage;
+    this.fJac = new Vector(dim);
+    this.matrix = new BandedMatrix(dim, kl, ku);
+    this.lu = allocateBandedLU(dim, kl, ku);
+    this.jacBuffer = jac !== undefined ? new BandedMatrix(dim, kl, ku) : null;
+  }
+
+  refreshJacobian(t: number, y: Vector): void {
+    const { jac, jacBuffer, f, fStage, fJac, kl, ku } = this;
+    if (jacBuffer !== null && jac !== undefined) {
+      jacBuffer.data.fill(0);
+      jac(t, y, jacBuffer);
+      this.jacobian = jacBuffer;
+    } else {
+      f(t, y, fJac);
+      this.jacobian = jacobianForwardBanded((x) => f(t, x, fStage), y, { kl, ku, fx: fJac });
+    }
+  }
+
+  // Builds I - c J straight in band storage: the J band and the iteration band have the same
+  // shape, so entry k of one is entry k of the other.
+  protected assemble(c: number): boolean {
+    if (this.jacobian === null) return false;
+    const { dim, kl, ku } = this;
+    const md = this.matrix.data;
+    const jd = this.jacobian.data;
+    const ldab = kl + ku + 1;
+    let hasNaN = false;
+    for (let j = 0; j < dim; j++) {
+      const col = j * ldab;
+      // Rows of column j inside the matrix; the unused corners of the storage stay 0.
+      const k0 = Math.max(0, ku - j);
+      const k1 = Math.min(ldab - 1, ku + dim - 1 - j);
+      for (let k = k0; k <= k1; k++) {
+        const v = (k === ku ? 1 : 0) - c * jd[col + k];
+        md[col + k] = v;
+        if (v !== v) hasNaN = true;
+      }
+    }
+    return !hasNaN;
+  }
+
+  protected decompose(): void {
+    this.matrix.lu(this.lu);
+  }
+
+  solve(b: Vector, out: Vector): Vector {
+    return BandedMatrix.solveLU(this.lu, b, out);
+  }
+}
+
+/**
+ * Allocates the storage that `BandedMatrix.lu(out)` fills, without factoring anything.
+ * @param n Order of the matrix.
+ * @param kl Number of subdiagonals, at most `n - 1`.
+ * @param ku Number of superdiagonals, at most `n - 1`.
+ * @returns A factorization record of the right shape; its factors are all zero.
+ * @throws {RangeError} If the storage is too large to allocate, with the message of
+ * `BandedMatrix.lu`.
+ */
+function allocateBandedLU(n: number, kl: number, ku: number): BandedLUDecomposition {
+  let ab: Float64Array;
+  try {
+    ab = new Float64Array((2 * kl + ku + 1) * n);
+  } catch (e) {
+    if (!(e instanceof RangeError)) throw e;
+    throw new RangeError('BandedMatrix.lu: the band storage is too large to allocate.');
+  }
+  return { n, kl, ku, ab, ipiv: new Int32Array(n), scale: 1 };
 }
 
 /**
  * The solver behind {@link trBdf2Adaptive} and {@link trBdf2AdaptiveBanded}.
  * @param who Name of the public function, for error messages.
- * @param banded Whether `options` are {@link TrBdf2AdaptiveBandedOptions}: the Jacobian is then
- * held in band storage.
+ * @param prepare Chooses the storage of the iteration matrix. Called with the number of state
+ * components after the common validation, so that it can validate its own options; the function
+ * it returns allocates the {@link IterationMatrix}, and is not called for an empty interval.
  */
 function solveTrBdf2(
   who: string,
@@ -585,26 +848,18 @@ function solveTrBdf2(
   t0: number,
   tEnd: number,
   y0: VectorLike,
-  options: TrBdf2AdaptiveOptions | TrBdf2AdaptiveBandedOptions,
-  banded: boolean
+  options: Omit<TrBdf2AdaptiveOptions, 'jac'>,
+  prepare: (dim: number) => (f: DerivativeFunction, fStage: Vector) => IterationMatrix
 ): OdeResult {
   const control = resolveAdaptiveControl(options);
   const { atol, rtol, h0, hMax, hMin, maxSteps, safety, minScale, maxScale } = control;
-  const { jac, events, denseOutput = false } = options;
+  const { events, denseOutput = false } = options;
   // Owned copy: it becomes the working state, so the caller's data is never mutated.
   const y0v = Vector.asVector(y0, true);
   const dim = y0v.size;
   validateAdaptiveOptions(who, t0, tEnd, y0v, control);
   if (events !== undefined) validateEvents(events, who);
-  let kl = 0;
-  let ku = 0;
-  if (banded) {
-    const band = options as TrBdf2AdaptiveBandedOptions;
-    checkBandwidth(band.kl, 'kl', who);
-    checkBandwidth(band.ku, 'ku', who);
-    kl = Math.min(band.kl, dim - 1);
-    ku = Math.min(band.ku, dim - 1);
-  }
+  const createIterationMatrix = prepare(dim);
 
   if (tEnd === t0) return emptyIntervalResult('trbdf2', t0, y0v, events, denseOutput);
 
@@ -632,37 +887,16 @@ function solveTrBdf2(
   const base = new Vector(dim); // stage state not depending on the unknown z
   const yStage = new Vector(dim); // stage state passed to f
   const fStage = new Vector(dim);
-  const fJac = new Vector(dim); // fresh f(t_n, y_n) for finite-difference Jacobians
   const resid = new Vector(dim); // Newton right-hand side, later the raw error estimate
   const scale = new Vector(dim); // weights atol + rtol |y_n|
   const delta = new Vector(dim); // Newton correction, later the filtered error estimate
-  // Storage of the factorization of I - D h J, reused by every call to `lu`. Dense mode only: in
-  // banded mode no n x n array is ever allocated.
-  const lu: LUDecomposition = {
-    L: new Matrix(banded ? 1 : dim, banded ? 1 : dim),
-    U: new Matrix(banded ? 1 : dim, banded ? 1 : dim),
-    perm: new Array<number>(banded ? 1 : dim),
-    sign: 1
-  };
-  const jacBuf = jac !== undefined && !banded ? new Matrix(dim, dim) : null;
-  // Banded mode: the iteration matrix I - D h J, its factorization (the first one is of the
-  // identity, only to allocate the storage that every later `lu(out)` reuses), and the buffer of
-  // an analytic Jacobian.
-  const iterBand = banded ? new BandedMatrix(dim, kl, ku) : null;
-  if (iterBand !== null) {
-    for (let j = 0; j < dim; j++) iterBand.data[ku + j * iterBand.ldab] = 1;
-  }
-  const luBand: BandedLUDecomposition | null = iterBand !== null ? iterBand.lu() : null;
-  const jacBand = jac !== undefined && banded ? new BandedMatrix(dim, kl, ku) : null;
+  const iterationMatrix = createIterationMatrix(fc, fStage); // I - D h J
 
   let t = t0;
 
-  // Jacobian and factorization state. `J` is assigned inside closures, so it is declared through an
-  // assertion to keep TypeScript from narrowing it to `null`.
-  let J = null as Matrix | null;
-  let JB = null as BandedMatrix | null; // banded mode: the Jacobian, in band storage
-  let luValid = false; // whether `lu` holds the factorization for step size `luH`
-  let luH = NaN; // step size for which `lu` was built
+  // Jacobian and factorization state.
+  let luValid = false; // whether the factorization is usable, for step size `luH`
+  let luH = NaN; // step size of the factorization
   let jacCurrent = false; // whether J was evaluated at (t_n, y_n)
 
   let h: number;
@@ -675,56 +909,15 @@ function solveTrBdf2(
   h = dir * Math.min(Math.abs(h), hMax, Math.abs(tEnd - t0));
 
   const refreshJacobian = (): void => {
-    if (banded) {
-      if (jacBand !== null && jac !== undefined) {
-        jacBand.data.fill(0);
-        (jac as BandedJacobianFunction)(t, y, jacBand);
-        JB = jacBand;
-      } else {
-        fc(t, y, fJac);
-        JB = jacobianForwardBanded((x) => fc(t, x, fStage), y, { kl, ku, fx: fJac });
-      }
-    } else if (jacBuf !== null && jac !== undefined) {
-      jacBuf.fill(0);
-      (jac as JacobianFunction)(t, y, jacBuf);
-      J = jacBuf;
-    } else {
-      // The carried-over first-stage derivative is not accurate enough to be differenced,
-      // so a fresh f(t_n, y_n) is evaluated.
-      fc(t, y, fJac);
-      J = jacobianForward((x) => fc(t, x, fStage), y, { fx: fJac });
-    }
+    iterationMatrix.refreshJacobian(t, y);
     evaluationsJacobian++;
     jacCurrent = true;
     luValid = false;
   };
 
-  // Factors I - D*h*J into `lu`, in place. Returns false if the matrix is exactly singular or
-  // is not a finite number (`lu` propagates NaN instead of failing, and rejects infinite entries).
+  // Factors I - D*h*J. Returns false if that is not possible for this step size.
   const factorize = (hStep: number): boolean => {
-    if (banded) return factorizeBanded(hStep);
-    const n = dim;
-    const md = lu.U.data;
-    const jd = (J as Matrix).data;
-    const c = D * hStep;
-    let hasNaN = false;
-    for (let i = 0; i < n; i++) {
-      for (let j = 0; j < n; j++) {
-        const v = (i === j ? 1 : 0) - c * jd[i * n + j];
-        md[i * n + j] = v;
-        if (v !== v) hasNaN = true;
-      }
-    }
-    if (hasNaN) {
-      luValid = false;
-      return false;
-    }
-    try {
-      lu.U.lu(lu);
-    } catch {
-      // Deliberately any error: a singular iteration matrix (`Error`) and one with an infinite
-      // entry (`RangeError`) both mean that this step size is unusable, so the step is retried
-      // with a smaller one.
+    if (!iterationMatrix.factorize(D * hStep)) {
       luValid = false;
       return false;
     }
@@ -733,50 +926,6 @@ function solveTrBdf2(
     luValid = true;
     return true;
   };
-
-  // Banded counterpart of `factorize`: builds I - D*h*J straight in band storage (the J band and
-  // the iteration band have the same shape, so entry k of one is entry k of the other) and factors
-  // it into the preallocated `luBand`. The NaN scan is needed because the banded `lu` propagates
-  // NaN instead of failing; the catch-all covers a zero pivot (`Error`) and an infinite entry
-  // (`RangeError`), exactly as in the dense path.
-  const factorizeBanded = (hStep: number): boolean => {
-    const md = (iterBand as BandedMatrix).data;
-    const jd = (JB as BandedMatrix).data;
-    const ldab = kl + ku + 1;
-    const c = D * hStep;
-    let hasNaN = false;
-    for (let j = 0; j < dim; j++) {
-      const col = j * ldab;
-      // Rows of column j inside the matrix; the unused corners of the storage stay 0.
-      const k0 = Math.max(0, ku - j);
-      const k1 = Math.min(ldab - 1, ku + dim - 1 - j);
-      for (let k = k0; k <= k1; k++) {
-        const v = (k === ku ? 1 : 0) - c * jd[col + k];
-        md[col + k] = v;
-        if (v !== v) hasNaN = true;
-      }
-    }
-    if (hasNaN) {
-      luValid = false;
-      return false;
-    }
-    try {
-      (iterBand as BandedMatrix).lu(luBand as BandedLUDecomposition);
-    } catch {
-      luValid = false;
-      return false;
-    }
-    decompositions++;
-    luH = hStep;
-    luValid = true;
-    return true;
-  };
-
-  // Solves (I - D h J) x = b with the current factorization, dense or banded.
-  const solveIteration = (b: Vector, out: Vector): Vector =>
-    banded
-      ? BandedMatrix.solveLU(luBand as BandedLUDecomposition, b, out)
-      : Matrix.solveLU(lu, b, out);
 
   // Solves z - h f(tStage, base + D z) = 0 for z by simplified Newton iteration, starting from
   // the current content of `zIter`. Each iteration costs one evaluation of f and ends with the
@@ -795,7 +944,7 @@ function solveTrBdf2(
       fc(tStage, yStage, fStage);
       const fd = fStage.data;
       for (let i = 0; i < dim; i++) rd[i] = hStep * fd[i] - zd[i];
-      solveIteration(resid, delta);
+      iterationMatrix.solve(resid, delta);
       const dd = delta.data;
 
       let sumSq = 0;
@@ -866,7 +1015,7 @@ function solveTrBdf2(
       isFinalStep = true;
     }
 
-    if (J === null && JB === null) refreshJacobian();
+    if (evaluationsJacobian === 0) refreshJacobian();
     let ok = luValid && h === luH ? true : factorize(h);
 
     if (ok) {
@@ -938,7 +1087,7 @@ function solveTrBdf2(
       const z1d = z1.data;
       for (let i = 0; i < dim; i++) ed[i] = E_N * znd[i] + E_G * zgd[i] + E_1 * z1d[i];
     }
-    const filtered = solveIteration(resid, delta);
+    const filtered = iterationMatrix.solve(resid, delta);
     let sumSq = 0;
     {
       const yd = y.data;

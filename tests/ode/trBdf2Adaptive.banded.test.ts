@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { Vector } from '../../src/linalg/Vector.js';
 import { BandedMatrix } from '../../src/linalg/BandedMatrix.js';
 import { trBdf2Adaptive, trBdf2AdaptiveBanded } from '../../src/ode/trBdf2Adaptive.js';
@@ -248,6 +248,28 @@ describe('trBdf2AdaptiveBanded', () => {
       });
       expect(result.success).toBe(true);
       expect(result.y.cols).toBe(n);
+    });
+  });
+
+  describe('storage allocation', () => {
+    it('reports factor storage that is too large like BandedMatrix.lu does', () => {
+      // n = 10, kl = 2, ku = 1: only the LU factors have (2 kl + ku + 1) n = 60 numbers.
+      // A proxy rather than a subclass, so that `instanceof Float64Array` keeps working.
+      const Failing = new Proxy(Float64Array, {
+        construct(target, args: [number]) {
+          if (args[0] === 60) throw new RangeError('Array buffer allocation failed');
+          return Reflect.construct(target, args);
+        }
+      });
+      const y0 = mode(10);
+      vi.stubGlobal('Float64Array', Failing);
+      try {
+        expect(() => trBdf2AdaptiveBanded(heat, 0, 1, y0, { kl: 2, ku: 1 })).toThrow(
+          'BandedMatrix.lu: the band storage is too large to allocate.'
+        );
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
   });
 
