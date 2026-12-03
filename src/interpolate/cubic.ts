@@ -168,7 +168,7 @@ interface SplineSystem {
 }
 
 /** Assembles and factors the tridiagonal slope system for the knots `x` and end conditions `bc`. */
-function buildSplineSystem(x: Float64Array, bc: CubicSplineBoundary): SplineSystem {
+function buildSplineSystem(x: Float64Array, bc: CubicSplineBoundary, caller: string): SplineSystem {
   const n = x.length;
   const h = new Float64Array(Math.max(n - 1, 0));
   for (let i = 0; i < n - 1; i++) h[i] = x[i + 1] - x[i];
@@ -210,7 +210,7 @@ function buildSplineSystem(x: Float64Array, bc: CubicSplineBoundary): SplineSyst
       break;
   }
 
-  return { n, bc, h, lu: factorTridiagonalInPlace(dl, d, du) };
+  return { n, bc, h, lu: factorTridiagonalInPlace(dl, d, du, caller) };
 }
 
 /**
@@ -393,7 +393,7 @@ export class CubicSplineInterpolator1D {
     this.leftVal = p.leftVal;
     this.rightVal = p.rightVal;
     this.slopes = computeSplineSlopes(
-      buildSplineSystem(this.xp.data, bc),
+      buildSplineSystem(this.xp.data, bc, caller),
       this.fp.data,
       leftD,
       rightD
@@ -541,7 +541,7 @@ export class CubicSplineInterpolatorND {
     this.rightVal = p.rightVal;
 
     this.slopes = computeSplineSlopesND(
-      buildSplineSystem(this.xp.data, bc),
+      buildSplineSystem(this.xp.data, bc, caller),
       this.fp,
       leftD,
       rightD

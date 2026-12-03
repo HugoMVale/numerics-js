@@ -46,7 +46,7 @@ export interface TridiagonalLU {
  * @param dl Subdiagonal (length `n - 1`), overwritten with the multipliers of `L`.
  * @param d Diagonal (length `n`), overwritten with the diagonal of `U`.
  * @param du Superdiagonal (length `n - 1`), overwritten with the first superdiagonal of `U`.
- * @param who Name of the public function, for the error message.
+ * @param who Name of the public function or class that the user called, for the error message.
  * @returns The factorization, which shares the three input arrays. Its `scale` is `1`.
  * @throws {Error} If the matrix is singular (a zero pivot is found).
  * @internal
@@ -55,7 +55,7 @@ export function factorTridiagonalInPlace(
   dl: Float64Array,
   d: Float64Array,
   du: Float64Array,
-  who = 'tridiagonalLU'
+  who: string
 ): TridiagonalLU {
   const n = d.length;
   const du2 = new Float64Array(Math.max(n - 2, 0));

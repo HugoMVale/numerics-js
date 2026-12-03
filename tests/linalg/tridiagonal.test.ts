@@ -26,7 +26,12 @@ function dense(dl: number[], d: number[], du: number[]): Matrix {
 }
 
 function solveTri(dl: number[], d: number[], du: number[], b: number[]): Float64Array {
-  const lu = factorTridiagonal(Float64Array.from(dl), Float64Array.from(d), Float64Array.from(du));
+  const lu = factorTridiagonal(
+    Float64Array.from(dl),
+    Float64Array.from(d),
+    Float64Array.from(du),
+    'solveTri'
+  );
   const x = Float64Array.from(b);
   solveTridiagonal(lu, x);
   return x;
@@ -81,7 +86,8 @@ describe('tridiagonal LU solver', () => {
     const lu = factorTridiagonal(
       Float64Array.from(dl),
       Float64Array.from(d),
-      Float64Array.from(du)
+      Float64Array.from(du),
+      'test'
     );
     const A = dense(dl, d, du);
     for (const b of [
@@ -99,10 +105,10 @@ describe('tridiagonal LU solver', () => {
   it('throws on a singular matrix', () => {
     // second row is a multiple of the first
     expect(() =>
-      factorTridiagonal(Float64Array.of(2), Float64Array.of(1, 2), Float64Array.of(1))
-    ).toThrow(/singular/);
+      factorTridiagonal(Float64Array.of(2), Float64Array.of(1, 2), Float64Array.of(1), 'caller')
+    ).toThrow('caller: matrix is singular.');
     expect(() =>
-      factorTridiagonal(new Float64Array(0), Float64Array.of(0), new Float64Array(0))
+      factorTridiagonal(new Float64Array(0), Float64Array.of(0), new Float64Array(0), 'caller')
     ).toThrow(Error);
   });
 });

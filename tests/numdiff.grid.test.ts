@@ -622,6 +622,32 @@ describe('derivativeGrid: inputs and outputs', () => {
   });
 });
 
+describe('derivativeGridBanded: symmetry of the uniform operator', () => {
+  it('is exactly (anti)symmetric under reversal of the grid', () => {
+    // Reflecting the grid multiplies the derivative of order d by (-1)^d, so D[n-1-i][n-1-j] is
+    // (-1)^d D[i][j] bit for bit, including the one-sided rows at the two ends.
+    for (const order of [1, 2, 3, 4]) {
+      for (const accuracy of [2, 4, 6]) {
+        const n = order + accuracy + 7;
+        const D = derivativeGridBanded(n, { order, accuracy, h: 0.037 });
+        const sign = order % 2 === 0 ? 1 : -1;
+        for (let i = 0; i < n; i++) {
+          for (let j = 0; j < n; j++) {
+            expect(D.get(n - 1 - i, n - 1 - j) + 0).toBe(sign * D.get(i, j) + 0);
+          }
+        }
+      }
+    }
+  });
+
+  it('keeps the symmetry when the grid is just wide enough for the end stencils', () => {
+    const D = derivativeGridBanded(6, { order: 2, accuracy: 4, h: 0.5 });
+    for (let i = 0; i < 6; i++) {
+      for (let j = 0; j < 6; j++) expect(D.get(5 - i, 5 - j) + 0).toBe(D.get(i, j) + 0);
+    }
+  });
+});
+
 describe('derivativeGridBanded: invalid input', () => {
   const msg = /^derivativeGridBanded: .*\.$/;
 

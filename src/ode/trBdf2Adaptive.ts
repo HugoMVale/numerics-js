@@ -253,8 +253,8 @@ export interface TrBdf2AdaptiveBandedOptions extends Omit<TrBdf2AdaptiveOptions,
  * @throws {RangeError} If the state has no components or a non-finite component, `t0` or `tEnd`
  * is not finite, tolerances are invalid, a step-size or controller limit is invalid, an event
  * option is invalid, or `kl` or `ku` is given (they are options of {@link trBdf2AdaptiveBanded}).
- * @throws {TypeError} If `y0` is not a `VectorLike` or if an event function is not a
- * function.
+ * @throws {TypeError} If `options` is not an object, if `y0` is not a `VectorLike` or if an event
+ * function is not a function.
  *
  * @example
  * ```ts
@@ -449,7 +449,9 @@ export function trBdf2Adaptive(
   y0: VectorLike,
   options: TrBdf2AdaptiveOptions = {}
 ): OdeResult {
-  if ('kl' in options || 'ku' in options) {
+  checkOptionsObject(options, 'trBdf2Adaptive');
+  const { kl, ku } = options as { kl?: unknown; ku?: unknown };
+  if (kl !== undefined || ku !== undefined) {
     throw new RangeError('trBdf2Adaptive: kl and ku are options of trBdf2AdaptiveBanded.');
   }
   return solveTrBdf2('trBdf2Adaptive', f, t0, tEnd, y0, options, false);
@@ -494,7 +496,8 @@ export function trBdf2Adaptive(
  * @throws {RangeError} As for {@link trBdf2Adaptive}, and if `kl` or `ku` is not a non-negative
  * integer. A Jacobian callback that writes outside the band also throws a `RangeError` (from
  * `BandedMatrix.set`).
- * @throws {TypeError} As for {@link trBdf2Adaptive}, and if `kl` or `ku` is not a number.
+ * @throws {TypeError} As for {@link trBdf2Adaptive} (`options` is required here), and if `kl` or
+ * `ku` is not a number.
  *
  * @example
  * ```ts
@@ -566,6 +569,7 @@ export function trBdf2AdaptiveBanded(
   y0: VectorLike,
   options: TrBdf2AdaptiveBandedOptions
 ): OdeResult {
+  checkOptionsObject(options, 'trBdf2AdaptiveBanded', ' with kl and ku');
   return solveTrBdf2('trBdf2AdaptiveBanded', f, t0, tEnd, y0, options, true);
 }
 
@@ -991,6 +995,18 @@ function solveTrBdf2(
   }
 
   return makeResult(true, 'Integration successful.');
+}
+
+/**
+ * Checks that `options` is an object, so that a bad call gets the library's error instead of a
+ * property access failure.
+ * @param what Qualifier for the message, such as `' with kl and ku'`.
+ * @throws {TypeError} If `options` is not an object.
+ */
+function checkOptionsObject(options: unknown, who: string, what = ''): void {
+  if (typeof options !== 'object' || options === null) {
+    throw new TypeError(`${who}: options${what} must be an object, got ${typeName(options)}.`);
+  }
 }
 
 /**

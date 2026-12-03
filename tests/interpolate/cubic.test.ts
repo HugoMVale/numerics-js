@@ -286,6 +286,21 @@ describe('CubicSplineInterpolator1D', () => {
       expect(() => new CubicSplineInterpolator1D([0, 1, 1, 2], [0, 1, 2, 3])).toThrow(RangeError);
     });
 
+    it('names the spline class in the error of a singular slope system', () => {
+      // Duplicate knots are only caught by the singular system when checkSorted is false.
+      const x = [0, 1, 1, 2];
+      const f = [0, 1, 2, 3];
+      expect(() => new CubicSplineInterpolator1D(x, f, { checkSorted: false })).toThrow(
+        'CubicSplineInterpolator1D: matrix is singular.'
+      );
+      expect(
+        () =>
+          new CubicSplineInterpolatorND(x, Matrix.from([[0], [1], [2], [3]]), {
+            checkSorted: false
+          })
+      ).toThrow('CubicSplineInterpolatorND: matrix is singular.');
+    });
+
     it('rejects non-finite knots even when checkSorted is false', () => {
       for (const knot of [NaN, Infinity, -Infinity]) {
         expect(

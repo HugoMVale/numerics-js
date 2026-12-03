@@ -1045,15 +1045,24 @@ class GridStencils {
       this.left = new Float64Array(r * nb);
       this.right = new Float64Array(r * nb);
       this.mid = new Float64Array(wi);
+      // Reflecting the grid (x -> -x) multiplies a derivative of order d by (-1)^d: even-order
+      // stencils are mirror images of each other, odd-order ones mirror images with a sign flip.
+      const sign = order % 2 === 0 ? 1 : -1;
       for (let q = 0; q < r; q++) {
         this.fill(this.left, q * nb, q, nodes, 0, nb, scale);
-        // Row n - r + q has its stencil on the last nb nodes, so its point is nb - r + q.
-        this.fill(this.right, q * nb, nb - r + q, nodes, 0, nb, scale);
+      }
+      // Row n - r + q has its stencil on the last nb nodes, and is the mirror image of row
+      // r - 1 - q at the start. Mirroring, instead of computing it again, makes the whole operator
+      // exactly (anti)symmetric under reversal of the grid, which the recurrence only gives up to
+      // rounding.
+      for (let q = 0; q < r; q++) {
+        for (let j = 0; j < nb; j++) {
+          this.right[q * nb + j] = sign * this.left[(r - 1 - q) * nb + (nb - 1 - j)];
+        }
       }
       this.fill(this.mid, 0, 0, centered, 0, wi, scale);
       // The exact centered stencil is symmetric (even order) or antisymmetric (odd order, with a
-      // zero center weight); the recurrence only gives that up to rounding, so enforce it.
-      const sign = order % 2 === 0 ? 1 : -1;
+      // zero center weight); enforce it for the same reason.
       if (sign < 0) this.mid[r] = 0;
       for (let k = 1; k <= r; k++) this.mid[r + k] = sign * this.mid[r - k];
     }

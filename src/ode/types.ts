@@ -104,7 +104,7 @@ export type JacobianFunction = (t: number, y: Vector, J: Matrix) => Matrix;
 
 /**
  * Jacobian function `J = ∂f/∂y` of an ODE right-hand side `dy/dt = f(t, y)` with a banded
- * Jacobian, for the `kl` and `ku` options of {@link trBdf2Adaptive}.
+ * Jacobian, for the `jac` option of {@link trBdf2AdaptiveBanded}.
  *
  * It must write the Jacobian evaluated at `(t, y)` into the provided `J` buffer, with
  * `J.get(i, j) = ∂f_i/∂y_j`. The buffer is an `n x n` {@link BandedMatrix} with the declared

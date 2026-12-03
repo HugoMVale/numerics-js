@@ -481,6 +481,29 @@ describe('trBdf2AdaptiveBanded', () => {
       );
     });
 
+    it('rejects options that are not an object, with the library error', () => {
+      // @ts-expect-error the options are required
+      expect(() => trBdf2AdaptiveBanded(heat, 0, 1, y0)).toThrow(
+        'trBdf2AdaptiveBanded: options with kl and ku must be an object, got undefined.'
+      );
+      expect(() => trBdf2AdaptiveBanded(heat, 0, 1, y0, null as never)).toThrow(TypeError);
+      expect(() => trBdf2AdaptiveBanded(heat, 0, 1, y0, 3 as never)).toThrow(
+        /options with kl and ku must be an object, got number\./
+      );
+      expect(() => trBdf2Adaptive(heat, 0, 1, y0, null as never)).toThrow(
+        'trBdf2Adaptive: options must be an object, got null.'
+      );
+      expect(() => trBdf2Adaptive(heat, 0, 1, y0, 'x' as never)).toThrow(TypeError);
+    });
+
+    it('does not mistake undefined kl and ku for options of the banded solver', () => {
+      const options = { kl: undefined, ku: undefined, atol: 1e-8, rtol: 1e-6 };
+      const r = trBdf2Adaptive(heat, 0, 1, y0, options as never);
+      expect(r.success).toBe(true);
+      expect(() => trBdf2Adaptive(heat, 0, 1, y0, { kl: 1 } as never)).toThrow(RangeError);
+      expect(() => trBdf2Adaptive(heat, 0, 1, y0, { ku: 0 } as never)).toThrow(RangeError);
+    });
+
     it('requires kl and ku', () => {
       // @ts-expect-error `ku` is missing
       expect(() => trBdf2AdaptiveBanded(heat, 0, 1, y0, { kl: 1 })).toThrow(
