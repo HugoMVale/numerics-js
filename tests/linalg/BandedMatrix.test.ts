@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest';
-import { BandedMatrix, type BandedLUDecomposition } from '../../src/linalg/BandedMatrix.js';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  BandedMatrix,
+  allocateBandedLU,
+  type BandedLUDecomposition
+} from '../../src/linalg/BandedMatrix.js';
 import { Matrix } from '../../src/linalg/Matrix.js';
 import { Vector } from '../../src/linalg/Vector.js';
 import { countFloat64ArrayAllocations } from './allocation.js';
@@ -536,5 +540,61 @@ describe('BandedMatrix allocation behavior', () => {
     const other = BandedMatrix.fromMatrix(randomBanded(40, 3, 2, rnd), 3, 2);
     other.lu(dec);
     expect(relDiff(BandedMatrix.solveLU(dec, b), other.toMatrix().solve(b))).toBeLessThan(1e-8);
+  });
+});
+
+describe('allocateBandedLU', () => {
+  it('returns a zeroed record of the shape that BandedMatrix.lu produces', () => {
+    const rnd = rng(7);
+    const A = BandedMatrix.fromMatrix(randomBanded(9, 2, 1, rnd), 2, 1);
+    const dec = allocateBandedLU(9, 2, 1, 'who');
+    const ref = A.lu();
+    expect(dec.n).toBe(ref.n);
+    expect(dec.kl).toBe(ref.kl);
+    expect(dec.ku).toBe(ref.ku);
+    expect(dec.scale).toBe(1);
+    expect(dec.ab).toBeInstanceOf(Float64Array);
+    expect(dec.ab.length).toBe(ref.ab.length);
+    expect(dec.ab.every((v) => v === 0)).toBe(true);
+    expect(dec.ipiv).toBeInstanceOf(Int32Array);
+    expect(dec.ipiv.length).toBe(ref.ipiv.length);
+    expect(dec.ipiv.every((v) => v === 0)).toBe(true);
+  });
+
+  it('can be the out argument of lu, which then gives the same factors as lu()', () => {
+    const rnd = rng(11);
+    const A = BandedMatrix.fromMatrix(randomBanded(12, 3, 2, rnd), 3, 2);
+    const dec = allocateBandedLU(12, 3, 2, 'who');
+    expect(A.lu(dec)).toBe(dec);
+    const ref = A.lu();
+    expect(Array.from(dec.ab)).toEqual(Array.from(ref.ab));
+    expect(Array.from(dec.ipiv)).toEqual(Array.from(ref.ipiv));
+    expect(dec.scale).toBe(ref.scale);
+  });
+
+  it('names the caller when the band storage is too large to allocate', () => {
+    expect(() => allocateBandedLU(1e12, 1, 1, 'someCaller')).toThrow(RangeError);
+    expect(() => allocateBandedLU(1e12, 1, 1, 'someCaller')).toThrow(
+      'someCaller: the band storage is too large to allocate.'
+    );
+  });
+
+  it('lu() without out still names BandedMatrix.lu in that error', () => {
+    // n = 10, kl = 2, ku = 1: the band of the matrix has (kl + ku + 1) n = 40 numbers and fits,
+    // only the factors have (2 kl + ku + 1) n = 60. A proxy rather than a subclass, so that
+    // `instanceof Float64Array` keeps working.
+    const A = new BandedMatrix(10, 2, 1);
+    const Failing = new Proxy(Float64Array, {
+      construct(target, args: [number]) {
+        if (args[0] === 60) throw new RangeError('Array buffer allocation failed');
+        return Reflect.construct(target, args);
+      }
+    });
+    vi.stubGlobal('Float64Array', Failing);
+    try {
+      expect(() => A.lu()).toThrow('BandedMatrix.lu: the band storage is too large to allocate.');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

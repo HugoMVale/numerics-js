@@ -58,14 +58,45 @@ function checkOrder(n: unknown, who: string): number {
   return n;
 }
 
-/** Allocates `length` doubles, turning the engine's allocation `RangeError` into the library's. */
+/**
+ * Allocates `length` doubles, turning the engine's allocation `RangeError` into the library's.
+ * @param who Prefix of the message, the name of the function that the user called.
+ */
 function allocate(length: number, who: string): Float64Array {
   try {
     return new Float64Array(length);
   } catch (e) {
     if (!(e instanceof RangeError)) throw e;
-    throw new RangeError(`BandedMatrix.${who}: the band storage is too large to allocate.`);
+    throw new RangeError(`${who}: the band storage is too large to allocate.`);
   }
+}
+
+/**
+ * Allocates a factorization record for an `n x n` matrix with `kl` sub- and `ku` superdiagonals,
+ * the storage that {@link BandedMatrix.lu} fills when it is given the record as `out`. Nothing is
+ * factored: the factors are all zero and `scale` is `1`. Internal; not part of the public API.
+ * @param n Order of the matrix.
+ * @param kl Number of subdiagonals, at most `n - 1`.
+ * @param ku Number of superdiagonals, at most `n - 1`.
+ * @param who Prefix of the error message, the name of the function that the user called.
+ * @returns The factorization record.
+ * @throws {RangeError} If the band storage is too large to allocate.
+ * @internal
+ */
+export function allocateBandedLU(
+  n: number,
+  kl: number,
+  ku: number,
+  who: string
+): BandedLUDecomposition {
+  return {
+    n,
+    kl,
+    ku,
+    ab: allocate((2 * kl + ku + 1) * n, who),
+    ipiv: new Int32Array(n),
+    scale: 1
+  };
 }
 
 /**
@@ -139,7 +170,7 @@ export class BandedMatrix {
     this.n = n;
     this.kl = Math.min(kl, n - 1);
     this.ku = Math.min(ku, n - 1);
-    this.data = allocate((this.kl + this.ku + 1) * n, 'constructor');
+    this.data = allocate((this.kl + this.ku + 1) * n, 'BandedMatrix.constructor');
   }
 
   /** Number of rows of `data`: `kl + ku + 1`. */
@@ -563,17 +594,7 @@ function prepareLU(
   who: string
 ): BandedLUDecomposition {
   const { n, kl, ku } = A;
-  const length = (2 * kl + ku + 1) * n;
-  if (out === undefined) {
-    return {
-      n,
-      kl,
-      ku,
-      ab: allocate(length, who),
-      ipiv: new Int32Array(n),
-      scale: 1
-    };
-  }
+  if (out === undefined) return allocateBandedLU(n, kl, ku, `BandedMatrix.${who}`);
   checkLU(out, `BandedMatrix.${who}`, 'out');
   if (out.n !== n || out.kl !== kl || out.ku !== ku) {
     throw new RangeError(
