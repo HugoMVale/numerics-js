@@ -1,7 +1,7 @@
 import { Matrix } from './Matrix.js';
 import { Vector, type VectorLike } from './Vector.js';
-import { checkVectorOut, typeName } from './checks.js';
-import { ldexp, safeScale } from './Matrix.linalg.js';
+import { checkBandwidth, checkVectorOut, typeName } from './checks.js';
+import { safeScale, unscaleSolution } from './Matrix.linalg.js';
 
 /**
  * Result of `BandedMatrix.lu()`: the LU factorization with partial pivoting of a banded matrix,
@@ -46,18 +46,6 @@ function checkIndex(n: number, i: number, j: number, who: string): void {
       `BandedMatrix.${who}: index (${i}, ${j}) is outside the ${n}x${n} matrix.`
     );
   }
-}
-
-function checkBandwidth(value: unknown, name: string, who: string): number {
-  if (typeof value !== 'number') {
-    throw new TypeError(`BandedMatrix.${who}: ${name} must be a number, got ${typeName(value)}.`);
-  }
-  if (!Number.isInteger(value) || value < 0) {
-    throw new RangeError(
-      `BandedMatrix.${who}: ${name} must be a non-negative integer, got ${value}.`
-    );
-  }
-  return value;
 }
 
 function checkOrder(n: unknown, who: string): number {
@@ -146,8 +134,8 @@ export class BandedMatrix {
    */
   constructor(n: number, kl: number, ku: number) {
     checkOrder(n, 'constructor');
-    checkBandwidth(kl, 'kl', 'constructor');
-    checkBandwidth(ku, 'ku', 'constructor');
+    checkBandwidth(kl, 'kl', 'BandedMatrix.constructor');
+    checkBandwidth(ku, 'ku', 'BandedMatrix.constructor');
     this.n = n;
     this.kl = Math.min(kl, n - 1);
     this.ku = Math.min(ku, n - 1);
@@ -216,8 +204,8 @@ export class BandedMatrix {
         }
       }
     } else {
-      lower = checkBandwidth(kl, 'kl', 'fromMatrix');
-      upper = checkBandwidth(ku, 'ku', 'fromMatrix');
+      lower = checkBandwidth(kl, 'kl', 'BandedMatrix.fromMatrix');
+      upper = checkBandwidth(ku, 'ku', 'BandedMatrix.fromMatrix');
     }
     const B = new BandedMatrix(n, lower, upper);
     const { kl: l, ku: u, ldab } = B;
@@ -274,8 +262,8 @@ export class BandedMatrix {
     if (!(ab instanceof Matrix)) {
       throw new TypeError(`BandedMatrix.fromBands: expected a Matrix, got ${typeName(ab)}.`);
     }
-    checkBandwidth(kl, 'kl', 'fromBands');
-    checkBandwidth(ku, 'ku', 'fromBands');
+    checkBandwidth(kl, 'kl', 'BandedMatrix.fromBands');
+    checkBandwidth(ku, 'ku', 'BandedMatrix.fromBands');
     if (ab.rows !== kl + ku + 1) {
       throw new RangeError(
         `BandedMatrix.fromBands: expected kl + ku + 1 = ${kl + ku + 1} rows, got ${ab.rows}.`
@@ -654,7 +642,7 @@ function solveBanded(
     }
   }
 
-  // The factors are those of `A / sigma`, solved against `b / tau`; see `solveTridiagonalLU`.
+  // The factors are those of `A / sigma`, solved against `b / tau`; see `unscaleSolution`.
   const tau = safeScale(rhs.data);
   const x = out ?? new Vector(n);
   const xd = x.data;
@@ -687,9 +675,6 @@ function solveBanded(
     for (let i = i0; i < j; i++) xd[i] -= ab[col + kv + i - j] * xj;
   }
 
-  if (sigma !== 1 || tau !== 1) {
-    const shift = Math.round(Math.log2(tau)) - Math.round(Math.log2(sigma));
-    for (let i = 0; i < n; i++) xd[i] = ldexp(xd[i], shift);
-  }
+  unscaleSolution(xd, tau, sigma);
   return x;
 }

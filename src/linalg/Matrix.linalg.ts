@@ -231,6 +231,23 @@ export function ldexp(x: number, e: number): number {
 }
 
 /**
+ * Undoes the scaling of a solve, in place. The factors are those of `A / sigma`, solved against
+ * `b / tau`, so the solution `y` of the scaled system relates to the wanted `x` by
+ * `x = y * tau / sigma`. Applying that factor last, with `ldexp`, gives `±Infinity` for an `x`
+ * that is out of range, rather than `NaN`. Does nothing when both scales are `1`, as for every
+ * ordinary system. Internal; not part of the public API.
+ * @param x The solution of the scaled system, overwritten with the solution.
+ * @param tau The power of two that the right-hand side was divided by (`safeScale`).
+ * @param sigma The power of two that the matrix was divided by (`safeScale`).
+ * @internal
+ */
+export function unscaleSolution(x: Float64Array, tau: number, sigma: number): void {
+  if (sigma === 1 && tau === 1) return;
+  const shift = Math.round(Math.log2(tau)) - Math.round(Math.log2(sigma));
+  for (let i = 0; i < x.length; i++) x[i] = ldexp(x[i], shift);
+}
+
+/**
  * A copy of `A` divided by the power of two `sigma` (exactly, barring underflow).
  * @param A The matrix. Not modified.
  * @param sigma A power of two, see `safeScale`.
@@ -841,9 +858,7 @@ export function solve(A: Matrix, b: Vector): Vector {
   const n = A.rows;
   // For a matrix with a NaN entry the factorization is all NaN, hence so is the solution.
   const decomposition = prepareLU(A, undefined, 'solve');
-  // The factors are those of `A / sigma`, solved against `b / tau`: the solution of the
-  // scaled system, `y`, relates to the one wanted by `x = y * tau / sigma`. Applying that
-  // factor last gives `±Infinity` for an `x` that is out of range, rather than `NaN`.
+  // The factors are those of `A / sigma`, solved against `b / tau`; see `unscaleSolution`.
   const sigma = factorLU(A, decomposition, 'solve');
   const tau = safeScale(b.data);
   const { L, U, perm } = decomposition;
@@ -852,10 +867,7 @@ export function solve(A: Matrix, b: Vector): Vector {
   if (tau !== 1) for (let i = 0; i < n; i++) x.data[i] /= tau;
   substituteLower(L, x, true, x, 'solve');
   substituteUpper(U, x, x, 'solve');
-  if (sigma !== 1 || tau !== 1) {
-    const shift = Math.round(Math.log2(tau)) - Math.round(Math.log2(sigma));
-    for (let i = 0; i < n; i++) x.data[i] = ldexp(x.data[i], shift);
-  }
+  unscaleSolution(x.data, tau, sigma);
   return x;
 }
 

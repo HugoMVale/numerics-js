@@ -3,7 +3,7 @@ import { Matrix } from '../linalg/Matrix.js';
 import type { LUDecomposition } from '../linalg/Matrix.js';
 import { BandedMatrix } from '../linalg/BandedMatrix.js';
 import type { BandedLUDecomposition } from '../linalg/BandedMatrix.js';
-import { typeName } from '../linalg/checks.js';
+import { checkBandwidth, typeName } from '../linalg/checks.js';
 import { clip } from '../math.js';
 import { jacobianForward, jacobianForwardBanded } from '../numdiff.js';
 import {
@@ -600,7 +600,8 @@ function solveTrBdf2(
   let ku = 0;
   if (banded) {
     const band = options as TrBdf2AdaptiveBandedOptions;
-    validateBandwidth(band.kl, band.ku, who);
+    checkBandwidth(band.kl, 'kl', who);
+    checkBandwidth(band.ku, 'ku', who);
     kl = Math.min(band.kl, dim - 1);
     ku = Math.min(band.ku, dim - 1);
   }
@@ -1006,24 +1007,5 @@ function solveTrBdf2(
 function checkOptionsObject(options: unknown, who: string, what = ''): void {
   if (typeof options !== 'object' || options === null) {
     throw new TypeError(`${who}: options${what} must be an object, got ${typeName(options)}.`);
-  }
-}
-
-/**
- * Validates the `kl` and `ku` options of {@link trBdf2AdaptiveBanded}.
- * @throws {RangeError} If one is not a non-negative integer.
- * @throws {TypeError} If one is not a number.
- */
-function validateBandwidth(kl: unknown, ku: unknown, who: string): void {
-  for (const [name, value] of [
-    ['kl', kl],
-    ['ku', ku]
-  ] as const) {
-    if (typeof value !== 'number') {
-      throw new TypeError(`${who}: ${name} must be a number, got ${typeName(value)}.`);
-    }
-    if (!Number.isInteger(value) || value < 0) {
-      throw new RangeError(`${who}: ${name} must be a non-negative integer, got ${value}.`);
-    }
   }
 }

@@ -86,6 +86,27 @@ export function typeName(x: unknown): string {
 }
 
 /**
+ * Validates a bandwidth (number of sub- or superdiagonals): a non-negative integer. A value of the
+ * order `n` or more is not an error here, the callers clamp it to `n - 1`. Internal; not part of
+ * the public API.
+ * @param value The bandwidth as received.
+ * @param name Name of the argument, for the message (`'kl'` or `'ku'`).
+ * @param who Prefix for the message, e.g. `'BandedMatrix.fromBands'` or `'trBdf2AdaptiveBanded'`.
+ * @returns `value`.
+ * @throws {TypeError} If `value` is not a number.
+ * @throws {RangeError} If `value` is not a non-negative integer.
+ */
+export function checkBandwidth(value: unknown, name: string, who: string): number {
+  if (typeof value !== 'number') {
+    throw new TypeError(`${who}: ${name} must be a number, got ${typeName(value)}.`);
+  }
+  if (!Number.isInteger(value) || value < 0) {
+    throw new RangeError(`${who}: ${name} must be a non-negative integer, got ${value}.`);
+  }
+  return value;
+}
+
+/**
  * Rejects an `out` argument that is not a `Vector` (a plain array or a typed array
  * would otherwise surface as a misleading size error).
  * @param out The `out` argument as received.

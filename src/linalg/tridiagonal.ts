@@ -1,6 +1,6 @@
 import { Vector, type VectorLike } from './Vector.js';
 import { checkVectorOut, typeName } from './checks.js';
-import { ldexp, safeScale } from './Matrix.linalg.js';
+import { safeScale, unscaleSolution } from './Matrix.linalg.js';
 
 /**
  * LU factorization of a general tridiagonal matrix `A` with partial pivoting (the scheme of
@@ -239,18 +239,13 @@ function solveChecked(
     if (d[i] === 0) throw new Error(`${who}: zero diagonal entry, matrix is singular.`);
   }
 
-  // The factors are those of `A / sigma`, solved against `b / tau`: the solution of the scaled
-  // system, `y`, relates to the one wanted by `x = y * tau / sigma`. Applying that factor last
-  // gives `±Infinity` for an `x` that is out of range, rather than `NaN`.
+  // The factors are those of `A / sigma`, solved against `b / tau`; see `unscaleSolution`.
   const tau = safeScale(rhs.data);
   const x = out ?? new Vector(n);
   x.data.set(rhs.data);
   if (tau !== 1) for (let i = 0; i < n; i++) x.data[i] /= tau;
   solveTridiagonalInPlace(lu, x.data);
-  if (sigma !== 1 || tau !== 1) {
-    const shift = Math.round(Math.log2(tau)) - Math.round(Math.log2(sigma));
-    for (let i = 0; i < n; i++) x.data[i] = ldexp(x.data[i], shift);
-  }
+  unscaleSolution(x.data, tau, sigma);
   return x;
 }
 

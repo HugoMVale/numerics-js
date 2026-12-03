@@ -29,7 +29,7 @@
 import { Vector, type VectorLike } from './linalg/Vector.js';
 import { Matrix } from './linalg/Matrix.js';
 import { BandedMatrix } from './linalg/BandedMatrix.js';
-import { typeName } from './linalg/checks.js';
+import { checkBandwidth, typeName } from './linalg/checks.js';
 
 const EPS = Number.EPSILON;
 
@@ -426,8 +426,8 @@ export function jacobianForwardBanded(
     );
   }
   const { kl, ku } = options;
-  checkBandwidth(kl, 'kl');
-  checkBandwidth(ku, 'ku');
+  checkBandwidth(kl, 'kl', 'jacobianForwardBanded');
+  checkBandwidth(ku, 'ku', 'jacobianForwardBanded');
   const n = x.size;
   // `BandedMatrix` clamps both bandwidths to `n - 1`.
   const jacobian = new BandedMatrix(n, kl, ku);
@@ -486,18 +486,6 @@ export function jacobianForwardBanded(
   }
 
   return jacobian;
-}
-
-/** Checks that a bandwidth option of `jacobianForwardBanded` is a non-negative integer. */
-function checkBandwidth(value: unknown, name: string): void {
-  if (typeof value !== 'number') {
-    throw new TypeError(`jacobianForwardBanded: ${name} must be a number, got ${typeName(value)}.`);
-  }
-  if (!Number.isInteger(value) || value < 0) {
-    throw new RangeError(
-      `jacobianForwardBanded: ${name} must be a non-negative integer, got ${value}.`
-    );
-  }
 }
 
 /**
