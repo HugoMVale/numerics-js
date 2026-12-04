@@ -252,7 +252,8 @@ export interface TrBdf2AdaptiveBandedOptions extends Omit<TrBdf2AdaptiveOptions,
  * and so is `denseOutput` when the `denseOutput` option was.
  * @throws {RangeError} If the state has no components or a non-finite component, `t0` or `tEnd`
  * is not finite, tolerances are invalid, a step-size or controller limit is invalid, an event
- * option is invalid, or `kl` or `ku` is given (they are options of {@link trBdf2AdaptiveBanded}).
+ * option is invalid, `kl` or `ku` is given (they are options of {@link trBdf2AdaptiveBanded}), or
+ * `jac` returns a matrix other than the one it was given.
  * @throws {TypeError} If `options` is not an object, if `y0` is not a `VectorLike` or if an event
  * function is not a function.
  *
@@ -632,13 +633,25 @@ abstract class IterationMatrix<M extends Matrix | BandedMatrix> {
    * it. The current factorization is left untouched, but no longer matches the Jacobian.
    * @param t Time.
    * @param y State. Not mutated.
+   * @param who Name of the public function, for error messages.
+   * @throws {RangeError} If `jac` returns a matrix other than the one it was given.
    */
-  refreshJacobian(t: number, y: Vector): void {
+  refreshJacobian(t: number, y: Vector, who: string): void {
     // Local names, so that the callbacks are not called with this object as `this`.
     const { jac, jacBuffer, f, fStage, fJac } = this;
     if (jac !== undefined && jacBuffer !== undefined) {
       jacBuffer.data.fill(0);
-      jac(t, y, jacBuffer);
+      const returned = jac(t, y, jacBuffer);
+      // Only another matrix is rejected: it was meant to be the Jacobian, which would otherwise
+      // stay zero or incomplete without any sign of it. Other return values are ignored.
+      if (
+        returned !== jacBuffer &&
+        (returned instanceof Matrix || returned instanceof BandedMatrix)
+      ) {
+        throw new RangeError(
+          `${who}: jac must write into the matrix J that it is given and return it, not another matrix.`
+        );
+      }
       this.jacobian = jacBuffer;
     } else {
       // The carried-over first-stage derivative is not accurate enough to be differenced,
@@ -919,7 +932,7 @@ function solveTrBdf2(
   h = dir * Math.min(Math.abs(h), hMax, Math.abs(tEnd - t0));
 
   const refreshJacobian = (): void => {
-    iterationMatrix.refreshJacobian(t, y);
+    iterationMatrix.refreshJacobian(t, y, who);
     evaluationsJacobian++;
     jacCurrent = true;
     luValid = false;

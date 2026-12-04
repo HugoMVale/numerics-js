@@ -585,5 +585,19 @@ describe('trBdf2AdaptiveBanded', () => {
       expect(analytic.t.size).toBe(differenced.t.size);
       expect(analytic.decompositions).toBe(differenced.decompositions);
     });
+
+    it('throws if jac returns another matrix instead of filling J', () => {
+      const D = derivativeGridBanded(11, { order: 2, h: 0.1 });
+      const f: DerivativeFunction = (_t, y, out) => D.mulVec(y, out);
+      const options = { kl: D.kl, ku: D.ku, jac: () => D };
+      expect(() => trBdf2AdaptiveBanded(f, 0, 0.1, bump(11), options)).toThrow(RangeError);
+      expect(() => trBdf2AdaptiveBanded(f, 0, 0.1, bump(11), options)).toThrow(
+        /^trBdf2AdaptiveBanded: jac must .*\.$/
+      );
+      const dense = D.toMatrix();
+      expect(() => trBdf2Adaptive(f, 0, 0.1, bump(11), { jac: () => dense })).toThrow(
+        /^trBdf2Adaptive: jac must .*\.$/
+      );
+    });
   });
 });

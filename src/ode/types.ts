@@ -98,8 +98,8 @@ export interface OdeAdaptiveOptions {
  * It must write the Jacobian evaluated at `(t, y)` into the provided `J` buffer,
  * with `J.get(i, j) = ∂f_i/∂y_j`. The buffer is an `n x n` matrix, where `n` is the
  * dimension of `y`, and is zero-filled before each call, so only non-zero entries
- * need to be written. The solver reads `J`, not the return value: returning another matrix has no
- * effect. Neither `t` nor `y` may be mutated.
+ * need to be written. It must return `J`: returning another matrix makes the solver throw a
+ * `RangeError`. Neither `t` nor `y` may be mutated.
  */
 export type JacobianFunction = (t: number, y: Vector, J: Matrix) => Matrix;
 
@@ -113,7 +113,7 @@ export type JacobianFunction = (t: number, y: Vector, J: Matrix) => Matrix;
  * each call, so only non-zero entries need to be written. `BandedMatrix.set` throws a
  * `RangeError` for any entry outside the band, even an explicit `0`, so the callback must stay
  * inside the band, for instance by writing `J.data` directly or by testing `|i - j|` itself.
- * The solver reads `J`, not the return value: returning another matrix has no effect.
+ * It must return `J`: returning another matrix makes the solver throw a `RangeError`.
  * Neither `t` nor `y` may be mutated.
  */
 export type BandedJacobianFunction = (t: number, y: Vector, J: BandedMatrix) => BandedMatrix;

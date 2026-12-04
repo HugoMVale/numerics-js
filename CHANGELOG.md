@@ -19,6 +19,7 @@ While the major version is `0`, minor releases may contain breaking changes.
 
 ### Changed
 
+- `ode`: `trBdf2Adaptive` and `trBdf2AdaptiveBanded` throw a `RangeError` if `jac` returns a matrix other than the `J` it was given. Such a return value was silently ignored, leaving `J` zero or incomplete.
 - `ode`: `trBdf2Adaptive` now throws a `RangeError` if given `kl` or `ku`, which were ignored before; they are options of `trBdf2AdaptiveBanded`. Its steps and results are unchanged.
 - `interpolate`: the tridiagonal solver moved from `src/interpolate/tridiagonal.ts` to `src/linalg/tridiagonal.ts`; the cubic splines are unchanged and use its in-place internal kernels.
 
