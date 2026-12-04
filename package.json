@@ -1,6 +1,6 @@
 {
   "name": "numerics-js",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Dependency-free numerical methods for JavaScript and TypeScript: linear algebra, ODE solvers, optimization, root finding, integration, interpolation and special functions.",
   "type": "module",
   "sideEffects": false,
