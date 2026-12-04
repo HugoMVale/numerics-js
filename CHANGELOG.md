@@ -8,6 +8,8 @@ While the major version is `0`, minor releases may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-04
+
 ### Added
 
 - `linalg`: `BandedMatrix`, a square matrix with `kl` subdiagonals and `ku` superdiagonals in LAPACK band storage (`fromMatrix`, `fromBands`, `get`, `set`, `mulVec`, `toMatrix`). `lu()` is a partial-pivoted LU (`dgbtrf` semantics, `O(n * (kl + 1) * (kl + ku + 1))`) returning a `BandedLUDecomposition` that `BandedMatrix.solveLU()` reuses for any number of right-hand sides (`O(n * (kl + ku + 1))`, allocation-free with `out`); `solve()` does both. A zero pivot throws `Error`, a `NaN` entry gives an all-`NaN` result, an infinite entry throws `RangeError`, and entries near the limits of the double range are scaled by a power of two, as in the dense `Matrix.lu()`.
@@ -47,5 +49,6 @@ First public release.
 - `math`: clipping, signed magnitude, approximate equality and seeded random numbers.
 - Native ESM package with a package-root entry point and focused subpath exports, bundled type declarations and no runtime dependencies.
 
-[Unreleased]: https://github.com/HugoMVale/numerics-js/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/HugoMVale/numerics-js/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/HugoMVale/numerics-js/releases/tag/v0.2.0
 [0.1.0]: https://github.com/HugoMVale/numerics-js/releases/tag/v0.1.0
