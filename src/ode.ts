@@ -13,9 +13,9 @@
  * - Use {@link trBdf2AdaptiveBanded} instead for method-of-lines systems whose Jacobian is banded
  *   (1D and 2D grids). It takes the numbers of sub- and superdiagonals, `kl` and `ku`, and keeps
  *   the Jacobian and the Newton iteration in band storage, in `O(n (kl + ku + 1))` memory and
- *   per-iteration time instead of `O(n^2)`. The Jacobian is either differenced
- *   (`min(kl + ku + 1, n)` evaluations of the function) or supplied as a
- *   {@link BandedJacobianFunction}. The grid operators `derivativeGrid` and `derivativeGridBanded`
+ *   per-iteration time instead of `O(n^2)` (the returned solution is extra, as for any solver).
+ *   The Jacobian is either differenced (`min(kl + ku + 1, n) + 1` evaluations of the function) or
+ *   supplied as a {@link BandedJacobianFunction}. The grid operators `derivativeGrid` and `derivativeGridBanded`
  *   of the `numdiff` module build the spatial part of such systems.
  * - Use {@link rungeKuttaFixed} when the time grid is prescribed or a fixed step size is required.
  * - Use {@link createVelocityVerlet} for second-order mechanical systems, especially long-running

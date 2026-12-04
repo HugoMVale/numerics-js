@@ -477,6 +477,10 @@ export function trBdf2Adaptive(
  * of {@link trBdf2Adaptive} up to rounding, and so are the options, the events, the dense output
  * and the result.
  *
+ * The memory figures above cover the solver's working storage, not what it returns: the result
+ * holds every accepted step, `(steps + 1) * n` numbers, and with `denseOutput` the interpolant of
+ * every step as well. For large `n`, this is usually the larger part.
+ *
  * **The band is a promise.** It is not verified. A function that depends on a state component
  * outside the declared band makes the finite-difference Jacobian wrong without any error, and an
  * analytic one cannot represent the entry. **Periodic boundary conditions** (a ring of cells, as in

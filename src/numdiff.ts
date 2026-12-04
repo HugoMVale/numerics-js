@@ -17,8 +17,8 @@
  * - Use {@link derivativeGrid} to differentiate values on a uniform or non-uniform 1D grid, to any
  *   order and with a chosen accuracy.
  * - Use {@link derivativeGridBanded} for the same operator as a `BandedMatrix`, to apply it
- *   repeatedly or to pass it, with `kl` and `ku`, as the Jacobian of a linear method-of-lines
- *   system to `ode.trBdf2AdaptiveBanded`. Boundary conditions are imposed by the caller; see its
+ *   repeatedly or to build the Jacobian of a linear method-of-lines system for
+ *   `ode.trBdf2AdaptiveBanded`. Boundary conditions are imposed by the caller; see its
  *   examples for the Dirichlet and Neumann cases.
  * - Use {@link weightsFornberg} for the raw stencil weights of a derivative of any order at any
  *   point on arbitrary distinct nodes, when the grid operators do not fit.
@@ -32,6 +32,8 @@ import { BandedMatrix } from './linalg/BandedMatrix.js';
 import { checkBandwidth, typeName } from './linalg/checks.js';
 
 const EPS = Number.EPSILON;
+/** Smallest positive normal double; below it, numbers lose significant digits. */
+const MIN_NORMAL = 2 ** -1022;
 
 /** Options shared by the forward-difference routines. */
 export interface ForwardDifferenceOptions {
@@ -727,7 +729,9 @@ export function derivativeCentered(
  * @param offset Index of the first node in `nodes`.
  * @param count Number of nodes.
  * @param m Highest derivative order.
- * @param c Work and result array of length at least `count * (m + 1)`.
+ * @param c Work and result array of length at least `count * (m + 1)`. It is filled with `NaN` if
+ * a product of node differences leaves the range of normal doubles, since the weights would then
+ * be silently wrong.
  */
 function fornberg(
   x0: number,
@@ -763,6 +767,11 @@ function fornberg(
         c[row + k] = (c4 * c[row + k] - k * c[row + k - 1]) / c3;
       }
       c[row] = (c4 * c[row]) / c3;
+    }
+    const size = Math.abs(c2);
+    if (!(size >= MIN_NORMAL && size < Infinity)) {
+      c.fill(NaN, 0, count * s);
+      return;
     }
     c1 = c2;
   }
@@ -809,7 +818,8 @@ function fornberg(
  * @throws {TypeError} If `x0` or `order` is not a number, or if `nodes` is not a `VectorLike`.
  * @throws {RangeError} If `x0` is not finite, if `order` is not a non-negative integer, if there
  * are fewer than `order + 1` nodes, if a node is not finite or two nodes are equal, or if the
- * weights are not finite because the nodes are too widely spread.
+ * weights cannot be computed in double precision because the nodes are too widely or too closely
+ * spaced.
  *
  * @example
  * ```ts
@@ -872,7 +882,9 @@ export function weightsFornberg(x0: number, nodes: VectorLike, order: number): V
   for (let j = 0; j < n; j++) {
     const v = c[j * s + order];
     if (!Number.isFinite(v)) {
-      throw new RangeError(`${who}: the weights are not finite, the nodes are too widely spread.`);
+      throw new RangeError(
+        `${who}: the weights are not finite, the nodes are too widely or too closely spaced.`
+      );
     }
     w.data[j] = v;
   }
@@ -1070,8 +1082,10 @@ class GridStencils {
     const m = this.order;
     const s = m + 1;
     fornberg(x0, nodes, offset, count, m, this.work);
+    // An `h^m` that overflowed or is subnormal would give zero or inaccurate weights.
+    const usable = scale >= MIN_NORMAL && scale < Infinity;
     for (let j = 0; j < count; j++) {
-      const v = this.work[j * s + m] / scale;
+      const v = usable ? this.work[j * s + m] / scale : NaN;
       if (!Number.isFinite(v)) {
         throw new RangeError(
           `${this.who}: the stencil weights are not finite, the grid spacing is too small or too large for derivative order ${m}.`
@@ -1274,8 +1288,11 @@ export function derivativeGrid(u: VectorLike, options: DerivativeGridOptions): V
  * each end. The matrix is not symmetric in general, not even for the second derivative on a
  * uniform grid, because of the end rows.
  *
- * The result can be passed to `ode.trBdf2AdaptiveBanded` as the banded Jacobian: use
- * `kl: D.kl` and `ku: D.ku`. For a dense matrix, use `D.toMatrix()`.
+ * For the system `dy/dt = D y`, the result is the Jacobian that `ode.trBdf2AdaptiveBanded` needs:
+ * pass `kl: D.kl`, `ku: D.ku` and a `jac` that copies it into the matrix `J` that the solver
+ * provides, `(t, y, J) => { J.data.set(D.data); return J; }`. Do not return `D` itself, as in
+ * `jac: () => D`: the solver reads `J`, which would stay zero. For a dense matrix, use
+ * `D.toMatrix()`.
  *
  * **Boundary conditions** are the caller's job. The second example imposes Dirichlet values by
  * dropping the end rows; the third imposes zero flux (Neumann, `u_x = 0`) by replacing them with

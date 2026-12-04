@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { Vector } from '../../src/linalg/Vector.js';
 import { BandedMatrix } from '../../src/linalg/BandedMatrix.js';
+import { derivativeGridBanded } from '../../src/numdiff.js';
 import { trBdf2Adaptive, trBdf2AdaptiveBanded } from '../../src/ode/trBdf2Adaptive.js';
 import type {
   BandedJacobianFunction,
@@ -565,6 +566,24 @@ describe('trBdf2AdaptiveBanded', () => {
       const r = trBdf2AdaptiveBanded(heat, 0, 1, y0, { kl: 1, ku: 1, maxSteps: 2 });
       expect(r.success).toBe(false);
       expect(r.message).toMatch(/^trBdf2AdaptiveBanded: exceeded maxSteps/);
+    });
+  });
+
+  describe('a grid operator as the Jacobian', () => {
+    it('works when jac copies it into J, as derivativeGridBanded documents', () => {
+      const n = 101;
+      const D = derivativeGridBanded(n, { order: 2, h: 1 / (n - 1) });
+      const f: DerivativeFunction = (_t, y, out) => D.mulVec(y, out);
+      const jac: BandedJacobianFunction = (_t, _y, J) => {
+        J.data.set(D.data);
+        return J;
+      };
+      const options = { kl: D.kl, ku: D.ku };
+      const analytic = trBdf2AdaptiveBanded(f, 0, 0.1, bump(n), { ...options, jac });
+      const differenced = trBdf2AdaptiveBanded(f, 0, 0.1, bump(n), options);
+      expect(analytic.success).toBe(true);
+      expect(analytic.t.size).toBe(differenced.t.size);
+      expect(analytic.decompositions).toBe(differenced.decompositions);
     });
   });
 });

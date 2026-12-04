@@ -572,9 +572,11 @@ describe('derivativeGrid: inputs and outputs', () => {
       expect(bad({ order: 1, h })).toThrow(RangeError);
       expect(bad({ order: 1, h })).toThrow(msg);
     }
-    // Spacings for which the weights are not finite.
-    expect(bad({ order: 2, h: 1e-200 })).toThrow(RangeError);
-    expect(bad({ order: 2, h: 1e200 })).not.toThrow(); // weights underflow to 0 and that is fine
+    // Spacings for which h^order underflows or overflows.
+    for (const h of [1e-200, 1e160, 1e200]) {
+      expect(bad({ order: 2, h })).toThrow(RangeError);
+      expect(bad({ order: 2, h })).toThrow(msg);
+    }
   });
 
   it('throws for a grid that is not valid', () => {
@@ -689,5 +691,33 @@ describe('derivativeGridBanded: invalid input', () => {
   it('throws for spacings that give non-finite weights', () => {
     expect(() => derivativeGridBanded(8, { order: 2, h: 1e-200 })).toThrow(RangeError);
     expect(() => derivativeGridBanded(8, { order: 2, h: 1e-200 })).toThrow(msg);
+  });
+});
+
+describe('node spacings beyond double precision', () => {
+  const offsets = [-2, -1, 0, 1, 2];
+
+  it('keeps the weights accurate for large and small representable spacings', () => {
+    const exact = [-1 / 12, 4 / 3, -5 / 2, 4 / 3, -1 / 12];
+    for (const s of [1e60, 1e-60]) {
+      const w = weightsFornberg(
+        0,
+        offsets.map((v) => v * s),
+        2
+      );
+      exact.forEach((e, j) => expect(w.get(j) * s * s).toBeCloseTo(e, 12));
+    }
+  });
+
+  it('throws instead of returning wrong weights when node products leave the double range', () => {
+    // At 1e77 the last weight used to come out as 0, with the others looking plausible.
+    for (const s of [1e77, 1e100, 1e-78, 1e-90]) {
+      const nodes = offsets.map((v) => v * s);
+      expect(() => weightsFornberg(0, nodes, 2)).toThrow(RangeError);
+    }
+  });
+
+  it('throws from the banded operator when h^order overflows', () => {
+    expect(() => derivativeGridBanded(5, { order: 2, h: 1e160 })).toThrow(RangeError);
   });
 });
