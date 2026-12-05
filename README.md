@@ -2,9 +2,11 @@
 
 [![CI](https://github.com/HugoMVale/numerics-js/actions/workflows/ci.yml/badge.svg)](https://github.com/HugoMVale/numerics-js/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/HugoMVale/numerics-js/graph/badge.svg?token=WrJkecJXR0)](https://codecov.io/gh/HugoMVale/numerics-js)
+[![npm license](https://img.shields.io/npm/l/numerics-js)](https://www.npmjs.com/package/numerics-js)
+[![npm version](https://img.shields.io/npm/v/numerics-js)](https://www.npmjs.com/package/numerics-js)
+[![npm weekly downloads](https://img.shields.io/npm/dw/numerics-js)](https://www.npmjs.com/package/numerics-js)
 
-A small, dependency-free numerical methods library for JavaScript and
-TypeScript.
+A small, dependency-free numerical methods library for JavaScript and TypeScript.
 
 ## Why?
 
